@@ -96,6 +96,13 @@ struct Cli {
     #[arg(long, global = true)]
     duckdb_path: Option<String>,
 
+    /// File of SQL statements the DuckDB adapter runs once after opening the
+    /// database, e.g. to `ATTACH` a DuckLake catalogue and `USE` it. The
+    /// `PHLO_TRANSFORM_DUCKDB_SETUP` environment variable supplies the same
+    /// SQL inline (preferred when it carries credentials); both run, file first.
+    #[arg(long, global = true)]
+    duckdb_setup_file: Option<PathBuf>,
+
     /// Trino endpoint, e.g. http://localhost:8080.
     #[arg(long, global = true)]
     trino_endpoint: Option<String>,
@@ -2623,7 +2630,31 @@ fn build_duckdb(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
         ),
     }
     .map_err(|error| error.to_string())?;
+    let adapter = adapter
+        .with_setup(&duckdb_setup_sql(cli)?)
+        .map_err(|error| error.to_string())?;
     Ok(Arc::new(adapter))
+}
+
+/// The DuckDB setup SQL: `--duckdb-setup-file` first, then
+/// `PHLO_TRANSFORM_DUCKDB_SETUP`.
+fn duckdb_setup_sql(cli: &Cli) -> Result<String, String> {
+    let mut sql = String::new();
+    if let Some(path) = &cli.duckdb_setup_file {
+        let path = if path.is_absolute() {
+            path.clone()
+        } else {
+            cli.root.join(path)
+        };
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("could not read DuckDB setup file {path:?}: {error}"))?;
+        sql.push_str(&text);
+        sql.push('\n');
+    }
+    if let Ok(text) = std::env::var("PHLO_TRANSFORM_DUCKDB_SETUP") {
+        sql.push_str(&text);
+    }
+    Ok(sql)
 }
 
 fn state_path(cli: &Cli) -> PathBuf {
