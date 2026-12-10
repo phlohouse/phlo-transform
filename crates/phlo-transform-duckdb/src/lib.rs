@@ -68,11 +68,17 @@ impl DuckDbAdapter {
                 .lock()
                 .map_err(|_| AdapterError::new("DUCKDB", "connection lock poisoned"))?;
             connection.execute_batch(sql).map_err(|error| {
-                // Only the first line: DuckDB appends the failing statement
-                // text (`LINE 1: ...`), which may hold a credential.
+                // Only DuckDB's error class ("Parser Error", "IO Error", ...):
+                // the detail can quote tokens or URLs from the statement,
+                // which may hold a credential.
                 let text = error.to_string();
-                let first = text.lines().next().unwrap_or_default().to_string();
-                AdapterError::new("DUCKDB_SETUP", format!("setup SQL failed: {first}"))
+                let class = setup_error_class(&text);
+                AdapterError::new(
+                    "DUCKDB_SETUP",
+                    format!(
+                        "setup SQL failed ({class}); the detail is withheld because setup SQL can hold credentials"
+                    ),
+                )
             })?;
         }
         Ok(self)
@@ -444,4 +450,19 @@ where
         }
     }
     format!("{hash:016x}")
+}
+
+/// DuckDB's error class, such as "Parser Error", or "error" when the text
+/// does not start with one. Never returns statement text.
+fn setup_error_class(text: &str) -> &str {
+    match text.split_once(':') {
+        Some((class, _))
+            if class.ends_with("Error")
+                && class.len() <= 40
+                && class.chars().all(|c| c.is_ascii_alphabetic() || c == ' ') =>
+        {
+            class
+        }
+        _ => "error",
+    }
 }

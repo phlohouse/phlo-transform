@@ -164,9 +164,10 @@ async fn setup_sql_attaches_a_database_models_build_into() {
 async fn failing_setup_sql_does_not_echo_the_statement() {
     let error = DuckDbAdapter::in_memory()
         .expect("open")
-        .with_setup("CREATE SECRET s (TYPE s3, SECRET 'hunter2'); SELECT * FROM missing_table")
+        .with_setup("CREATE SECRET s (TYPE s3, SECRET hunter2 hunter2)")
         .err()
         .expect("setup fails");
     assert_eq!(error.code, "DUCKDB_SETUP");
+    assert!(error.message.contains("Parser Error"), "{}", error.message);
     assert!(!error.message.contains("hunter2"), "{}", error.message);
 }
