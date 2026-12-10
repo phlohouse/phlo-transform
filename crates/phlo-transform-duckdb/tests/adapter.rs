@@ -134,3 +134,39 @@ async fn file_backed_database_persists() {
         .expect("select");
     assert_eq!(result.rows[0][0], "42");
 }
+
+#[tokio::test]
+async fn setup_sql_attaches_a_database_models_build_into() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let attached = dir.path().join("lake.duckdb");
+    let setup = format!(
+        "ATTACH '{}' AS lake; USE lake;",
+        attached.display().to_string().replace('\'', "''")
+    );
+    let adapter = DuckDbAdapter::in_memory()
+        .expect("open")
+        .with_setup(&setup)
+        .expect("setup");
+    let table = rel("marts", "items");
+    adapter.ensure_schema(&table).await.expect("schema");
+    adapter
+        .create_or_replace_table(&table, "select 1 as id")
+        .await
+        .expect("create table");
+    let result = adapter
+        .execute("select count(*) from lake.marts.items")
+        .await
+        .expect("select through the attached catalogue");
+    assert_eq!(result.rows[0][0], "1");
+}
+
+#[tokio::test]
+async fn failing_setup_sql_does_not_echo_the_statement() {
+    let error = DuckDbAdapter::in_memory()
+        .expect("open")
+        .with_setup("CREATE SECRET s (TYPE s3, SECRET 'hunter2'); SELECT * FROM missing_table")
+        .err()
+        .expect("setup fails");
+    assert_eq!(error.code, "DUCKDB_SETUP");
+    assert!(!error.message.contains("hunter2"), "{}", error.message);
+}

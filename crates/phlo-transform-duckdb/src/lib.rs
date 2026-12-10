@@ -52,6 +52,32 @@ impl DuckDbAdapter {
         })
     }
 
+    /// Run setup statements once on the open connection, before any model.
+    ///
+    /// Setup SQL is how a host attaches the database the models build into
+    /// (for example `INSTALL ducklake; ATTACH 'ducklake:...' AS lake; USE lake`)
+    /// and registers the credentials it needs. Errors name the setup step, not
+    /// the statement text, because setup SQL can carry secrets.
+    pub fn with_setup(self, sql: &str) -> Result<Self, AdapterError> {
+        if sql.trim().is_empty() {
+            return Ok(self);
+        }
+        {
+            let connection = self
+                .connection
+                .lock()
+                .map_err(|_| AdapterError::new("DUCKDB", "connection lock poisoned"))?;
+            connection.execute_batch(sql).map_err(|error| {
+                // Only the first line: DuckDB appends the failing statement
+                // text (`LINE 1: ...`), which may hold a credential.
+                let text = error.to_string();
+                let first = text.lines().next().unwrap_or_default().to_string();
+                AdapterError::new("DUCKDB_SETUP", format!("setup SQL failed: {first}"))
+            })?;
+        }
+        Ok(self)
+    }
+
     /// Run a statement and collect all rows as strings.
     pub async fn run_sql(&self, sql: &str) -> Result<QueryResult, AdapterError> {
         let connection = self.connection.clone();
