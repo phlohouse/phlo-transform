@@ -2121,3 +2121,45 @@ fn unreachable_postgres_state_url_errors() {
     // Credentials in the URL must not echo back in the error.
     assert!(!message.contains("secret"), "{message}");
 }
+
+#[test]
+fn capabilities_report_adapters_and_features_without_a_workspace() {
+    let empty = tempfile::tempdir().expect("tempdir");
+    let output = run(&[
+        "--root",
+        empty.path().to_str().expect("utf-8 path"),
+        "capabilities",
+        "--json",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["contract"], 1);
+    let names = |key: &str| -> Vec<String> {
+        report[key]
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|value| value.as_str().expect("string").to_string())
+            .collect()
+    };
+    assert!(names("adapters").contains(&"trino".to_string()));
+    assert!(names("adapters").contains(&"duckdb".to_string()));
+    assert!(names("features").contains(&"full_refresh".to_string()));
+    assert!(names("features").contains(&"partition_key".to_string()));
+}
+
+#[test]
+fn partition_key_and_full_refresh_cannot_be_combined() {
+    let output = run(&[
+        "plan",
+        "--adapter",
+        "duckdb",
+        "--partition-key",
+        "2026-01-01",
+        "--full-refresh",
+    ]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
+}

@@ -311,6 +311,10 @@ records are kept as audit history.
   into one store, so materialised versions and watermarks are visible
   across machines. The schema mirrors SQLite's; upserts keep writes atomic
   and an identity column preserves deterministic newest-first ordering.
+  TLS follows the URL's `sslmode` as libpq does (`prefer` by default,
+  `require` refuses a plain connection, `disable` turns it off), and the
+  server certificate is always verified against the system roots plus the
+  CA file in `PGSSLROOTCERT` when set.
   An unreachable `--state` location is a hard error — it never falls back
   to local state silently, and credentials embedded in the URL are stripped
   before it appears in errors or `doctor` output.

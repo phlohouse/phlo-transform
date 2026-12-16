@@ -202,7 +202,26 @@ enum ExecOp {
     Append,
     Merge(Vec<String>),
     ReplacePartitions(Vec<String>),
-    TimeWindow { predicate: String },
+    TimeWindow {
+        predicate: String,
+    },
+    /// One partition of a partition-incremental model: the rows are
+    /// filtered to the partition, then replace it (or create the table).
+    Partition {
+        column: String,
+        predicate: String,
+        create: bool,
+    },
+}
+
+/// `CAST("col" AS DATE) = DATE 'YYYY-MM-DD'`. The value was validated as an
+/// ISO date by the planner, so it is safe to splice.
+fn partition_predicate(partition: &crate::plan::PartitionRun) -> String {
+    format!(
+        "CAST({} AS DATE) = DATE '{}'",
+        quote_ident(&partition.column),
+        partition.value
+    )
 }
 
 fn exec_op(model: &phlo_transform_core::CompiledModel, info: Option<&PlannedModel>) -> ExecOp {
@@ -215,6 +234,15 @@ fn exec_op(model: &phlo_transform_core::CompiledModel, info: Option<&PlannedMode
             let needs_bootstrap = info
                 .map(|model| model.full_rebuild || !model.exists)
                 .unwrap_or(true);
+            if let Some(partition) = info.and_then(|model| model.partition.as_ref()) {
+                // The planner refused a partition run on a table that needs
+                // a rebuild, so bootstrap here only means a missing table.
+                return ExecOp::Partition {
+                    column: partition.column.clone(),
+                    predicate: partition_predicate(partition),
+                    create: needs_bootstrap,
+                };
+            }
             if needs_bootstrap {
                 return ExecOp::Table;
             }
@@ -2332,6 +2360,21 @@ async fn execute_op(
             let filtered =
                 format!("SELECT * FROM ({compiled_sql}) AS __phlo_src WHERE {predicate}");
             adapter.append(target, &filtered).await
+        }
+        ExecOp::Partition {
+            column,
+            predicate,
+            create,
+        } => {
+            let filtered =
+                format!("SELECT * FROM ({compiled_sql}) AS __phlo_partition WHERE {predicate}");
+            if *create {
+                adapter.create_or_replace_table(target, &filtered).await
+            } else {
+                adapter
+                    .replace_partitions(target, std::slice::from_ref(column), &filtered)
+                    .await
+            }
         }
     }
 }

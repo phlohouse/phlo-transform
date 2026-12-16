@@ -412,6 +412,8 @@ async fn mutating_operations_are_serialized() {
                     environment: None,
                     base: None,
                     force: false,
+                    full_refresh: false,
+                    partition_key: None,
                     run_tests: None,
                     retries: None,
                 },

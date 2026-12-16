@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Sender};
 use std::thread::JoinHandle;
 
-use postgres::{Client, NoTls, Row};
+use postgres::{Client, Row};
 
 use phlo_transform_core::{ModelVersion, VersionDetail};
 
@@ -192,6 +192,48 @@ fn seed_from_row(row: &Row) -> SeedRecord {
 /// One unit of work for the worker thread.
 type Job = Box<dyn FnOnce(&mut Client) + Send>;
 
+/// The TLS connector for the state store: system roots, plus the CA file in
+/// `PGSSLROOTCERT` (libpq's variable) for a private CA.
+fn tls_connector() -> Result<tokio_postgres_rustls::MakeRustlsConnect, EngineError> {
+    use rustls_pki_types::pem::PemObject;
+    use rustls_pki_types::CertificateDer;
+
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in rustls_native_certs::load_native_certs().certs {
+        // A system store may hold certificates rustls cannot use; skip them
+        // rather than refuse every connection.
+        let _ = roots.add(cert);
+    }
+    if let Some(path) = std::env::var_os("PGSSLROOTCERT").filter(|path| !path.is_empty()) {
+        let certs = CertificateDer::pem_file_iter(&path)
+            .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
+            .map_err(|error| {
+                EngineError::State(format!(
+                    "PGSSLROOTCERT {}: {error}",
+                    std::path::Path::new(&path).display()
+                ))
+            })?;
+        if certs.is_empty() {
+            return Err(EngineError::State(format!(
+                "PGSSLROOTCERT {} holds no certificates",
+                std::path::Path::new(&path).display()
+            )));
+        }
+        for cert in certs {
+            roots.add(cert).map_err(|error| {
+                EngineError::State(format!("PGSSLROOTCERT certificate rejected: {error}"))
+            })?;
+        }
+    }
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| EngineError::State(format!("TLS setup: {error}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(tokio_postgres_rustls::MakeRustlsConnect::new(config))
+}
+
 /// PostgreSQL implementation of [`StateStore`].
 ///
 /// All calls dispatch to a dedicated worker thread that owns the
@@ -204,14 +246,17 @@ pub struct PostgresStateStore {
 
 impl PostgresStateStore {
     /// Connect and ensure the schema exists. `url` is a libpq-style
-    /// connection string (`postgres://user@host/db`); TLS is not configured —
-    /// point at networks or a socket you trust, as with any state store.
+    /// connection string (`postgres://user@host/db`). TLS follows its
+    /// `sslmode` as libpq does (`prefer` by default; `require` refuses a
+    /// plain connection), and the server certificate is always verified
+    /// against the system roots plus `PGSSLROOTCERT` when set.
     pub fn connect(url: &str) -> Result<Self, EngineError> {
         let url = url.to_string();
+        let tls = tls_connector()?;
         let (jobs, inbox) = channel::<Job>();
         let (ready, ready_rx) = channel::<Result<(), String>>();
         let worker = std::thread::spawn(move || {
-            let mut client = match Client::connect(&url, NoTls) {
+            let mut client = match Client::connect(&url, tls) {
                 Ok(client) => client,
                 Err(error) => {
                     let _ = ready.send(Err(error.to_string()));

@@ -178,7 +178,7 @@ content-addressed version against the version recorded for the target
 environment. Actions:
 
 - `build` — the relation is missing, the recorded version differs, or
-  `--force` was passed;
+  `--force`, `--full-refresh` or `--partition-key` was passed;
 - `skip` — this environment's own materialisation record vouches for the
   desired version at this target;
 - `cached` — no local record vouches, but the identical version is
@@ -189,7 +189,8 @@ environment. Actions:
 
 Every decided model carries structured `PlanReason`s — a stable `kind`
 (`sql_semantic_change`, `dependency_change`, `source_change`,
-`missing_relation`, `unchanged`, `forced`, `selected_dependency`,
+`missing_relation`, `unchanged`, `forced`, `full_refresh`, `partition_run`,
+`selected_dependency`,
 `selection_expansion`, …), a human-readable `detail`, and an optional
 `subject` naming the dependency or source that moved. Which input moved
 comes from `VersionDetail`: the per-dependency version hashes and per-source

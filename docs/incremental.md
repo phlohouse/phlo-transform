@@ -64,12 +64,37 @@ bootstrap.
 The chosen operation is computed by the engine; adapters implement
 `append`, `merge`, `replace_partitions` and `create_or_replace_table`.
 
+## Full refresh
+
+`--full-refresh` rebuilds the selected models from scratch: they build
+whatever the recorded state says, and incremental models recreate their whole
+table (`CREATE TABLE ... AS`) instead of applying their incremental
+operation. Dependencies outside the selection keep their normal decision.
+Plans show the `full_refresh` reason.
+
+## Partition runs
+
+`--partition-key YYYY-MM-DD` rebuilds one day of the selected models, the
+way an orchestrator runs one partition of a daily-partitioned asset. Every
+selected model must be incremental with exactly one partition column
+(`@incremental partition=<column>`); anything else fails the plan rather than
+rebuilding all of a model. The model's rows are filtered with
+`CAST("<column>" AS DATE) = DATE '<value>'` and replace that partition only,
+so other partitions are untouched. When the table does not exist yet the run
+creates it holding that partition, the first step of a backfill. When the
+table must be rebuilt (changed strategy or key, incompatible schema) the plan
+is refused with a pointer to `--full-refresh`: a one-partition run would
+otherwise recreate the table with a single partition. The value must be a
+valid ISO date (it is spliced into SQL as a date literal), and the flag
+cannot be combined with `--full-refresh`.
+
 ## Schema evolution in planning
 
 For an existing target, the planner compares the desired output schema with the
 target's actual schema using `classify_schema_change`. Added nullable columns
-are safe, numeric widening is review, removed columns force a full rebuild, and
-incompatible changes are errors; `schema_change` and `full_rebuild` appear in
+are safe, numeric widening is review, removed columns force a full rebuild, a
+column whose type the compiler could not infer is review (the write itself
+fails if the types really clash), and incompatible changes are errors; `schema_change` and `full_rebuild` appear in
 the plan.
 
 ## State

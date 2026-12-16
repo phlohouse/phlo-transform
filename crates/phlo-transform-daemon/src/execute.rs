@@ -145,6 +145,8 @@ async fn op_run(
             environment.clone(),
             &PlanOptions {
                 force: params.force,
+                full_refresh: params.full_refresh,
+                partition: params.partition_key.clone(),
             },
         )
         .await

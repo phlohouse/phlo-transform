@@ -723,7 +723,10 @@ async fn plan(RawQuery(raw): RawQuery, State(service): State<Arc<WorkspaceServic
             &compilation,
             &selection,
             environment,
-            &PlanOptions { force: query.force },
+            &PlanOptions {
+                force: query.force,
+                ..PlanOptions::default()
+            },
         )
         .await
     {

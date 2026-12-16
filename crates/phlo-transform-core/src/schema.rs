@@ -69,9 +69,14 @@ pub fn classify_schema_change(
             continue;
         };
         if desired.data_type != column.data_type {
-            if desired.data_type.is_known()
-                && column.data_type.is_known()
-                && desired.data_type.is_numeric()
+            if !desired.data_type.is_known() || !column.data_type.is_known() {
+                // The compiler could not infer one side's type, so nothing
+                // here shows an incompatibility: flag it for review and let
+                // the write itself fail closed if the types really clash.
+                // Treating unknown as incompatible forced a full rebuild of
+                // every incremental model with an uninferred column.
+                raise(SchemaChangeSafety::Review);
+            } else if desired.data_type.is_numeric()
                 && column.data_type.is_numeric()
                 && DataType::widen(&desired.data_type, &column.data_type) == desired.data_type
             {
@@ -257,6 +262,27 @@ mod tests {
         let desired = vec![column("value", DataType::Varchar, Nullability::Nullable)];
         assert_eq!(
             classify_schema_change(&desired, &current),
+            SchemaChangeSafety::Error
+        );
+    }
+
+    #[test]
+    fn unknown_types_need_review_not_a_rebuild() {
+        let column = |data_type| SchemaColumn {
+            name: "total".to_string(),
+            data_type,
+            nullability: Nullability::Nullable,
+        };
+        assert_eq!(
+            classify_schema_change(&[column(DataType::Unknown)], &[column(DataType::Integer)]),
+            SchemaChangeSafety::Review
+        );
+        assert_eq!(
+            classify_schema_change(&[column(DataType::Integer)], &[column(DataType::Unknown)]),
+            SchemaChangeSafety::Review
+        );
+        assert_eq!(
+            classify_schema_change(&[column(DataType::Varchar)], &[column(DataType::Integer)]),
             SchemaChangeSafety::Error
         );
     }

@@ -106,6 +106,11 @@ pub enum ReasonKind {
     CacheReuse,
     /// `--force` was requested.
     Forced,
+    /// `--full-refresh` was requested: incremental models rebuild from
+    /// scratch instead of applying their incremental operation.
+    FullRefresh,
+    /// `--partition` was requested: one partition is rebuilt.
+    PartitionRun,
     /// The recorded version matches the desired version.
     Unchanged,
     /// Included because a selected model depends on it.
@@ -153,6 +158,8 @@ impl ReasonKind {
             ReasonKind::AdapterChange => "adapter_change",
             ReasonKind::OutputDrift => "output_drift",
             ReasonKind::Forced => "forced",
+            ReasonKind::FullRefresh => "full_refresh",
+            ReasonKind::PartitionRun => "partition_run",
             ReasonKind::Unchanged => "unchanged",
             ReasonKind::SelectedDependency => "selected_dependency",
             ReasonKind::SelectionExpansion => "selection_expansion",
@@ -211,6 +218,72 @@ pub enum Membership {
 pub struct PlanOptions {
     /// Rebuild every planned model regardless of recorded state.
     pub force: bool,
+    /// Rebuild selected models from scratch: implies `force` for them, and
+    /// incremental models replace their table instead of applying their
+    /// incremental operation.
+    pub full_refresh: bool,
+    /// Rebuild one partition of the selected partition-incremental models:
+    /// the model's rows are filtered to the partition and replace that
+    /// partition only. The value is an ISO date (`YYYY-MM-DD`).
+    pub partition: Option<String>,
+}
+
+impl PlanOptions {
+    /// Check the options make sense together, before any planning work.
+    pub fn validate(&self) -> Result<(), EngineError> {
+        if let Some(value) = &self.partition {
+            if self.full_refresh {
+                return Err(EngineError::InvalidPlan(
+                    "`--partition-key` and `--full-refresh` cannot be combined: a full refresh \
+                     rebuilds every partition"
+                        .to_string(),
+                ));
+            }
+            if !is_iso_date(value) {
+                return Err(EngineError::InvalidPlan(format!(
+                    "partition `{value}` is not an ISO date (YYYY-MM-DD)"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// True for a well-formed `YYYY-MM-DD` calendar date. Partition values are
+/// spliced into SQL as a date literal, so nothing else is accepted.
+pub fn is_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| -> Option<u32> {
+        let part = &value[range];
+        part.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (digits(0..4), digits(5..7), digits(8..10)) else {
+        return false;
+    };
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+/// The partition a partition run rebuilds for one model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PartitionRun {
+    /// The model's partition column.
+    pub column: String,
+    /// The partition value, an ISO date.
+    pub value: String,
 }
 
 /// Where a `Cached` model's output comes from — the recorded materialisation
@@ -267,6 +340,9 @@ pub struct PlannedModel {
     pub incremental: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     pub full_rebuild: bool,
+    /// Set on a partition run: the one partition this model rebuilds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partition: Option<PartitionRun>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watermark: Option<String>,
     pub desired_version: String,
@@ -421,6 +497,7 @@ impl Planner {
         environment: Option<String>,
         options: &PlanOptions,
     ) -> Result<Plan, EngineError> {
+        options.validate()?;
         let blocked = !compilation.is_ok();
         let excluded = selection.excluded_ids();
         let member_ids: BTreeSet<ModelId> = selection.ids().into_iter().collect();
@@ -775,15 +852,65 @@ impl Planner {
                     live_output: live_outputs.get(&model.target.display()).cloned().flatten(),
                 };
                 let decision = self.decide(model, &evidence, environment.as_deref(), options)?;
-                (
-                    decision.action,
-                    decision.reasons,
-                    decision.reuse,
-                    evidence.current,
-                    evidence.exists,
-                )
+                let requested = membership != Membership::Dependency;
+                if requested && (options.full_refresh || options.partition.is_some()) {
+                    // A full refresh or partition run rebuilds what was asked
+                    // for whatever the recorded state says; dependencies
+                    // keep their normal decision.
+                    let (kind, detail) = match &options.partition {
+                        Some(value) => (
+                            ReasonKind::PartitionRun,
+                            format!("partition {value} requested"),
+                        ),
+                        None => (
+                            ReasonKind::FullRefresh,
+                            "full refresh requested".to_string(),
+                        ),
+                    };
+                    (
+                        PlanAction::Build,
+                        vec![PlanReason::simple(kind, detail)],
+                        None,
+                        evidence.current,
+                        evidence.exists,
+                    )
+                } else {
+                    (
+                        decision.action,
+                        decision.reasons,
+                        decision.reuse,
+                        evidence.current,
+                        evidence.exists,
+                    )
+                }
             };
             reasons.append(&mut change_reasons);
+
+            // A partition run needs every requested model to be partitioned
+            // by exactly one column; anything else fails the whole plan
+            // rather than silently rebuilding all of a model.
+            let partition = match (&options.partition, membership) {
+                (Some(value), Membership::Selected | Membership::Expanded) if !blocked => {
+                    match (&model.config.materialization, &model.config.incremental) {
+                        (
+                            Materialization::Incremental,
+                            Some(IncrementalStrategy::Partition { columns }),
+                        ) if columns.len() == 1 => Some(PartitionRun {
+                            column: columns[0].clone(),
+                            value: value.clone(),
+                        }),
+                        _ => {
+                            return Err(EngineError::InvalidPlan(format!(
+                                "model {} cannot run one partition: only incremental models \
+                                 with a single partition column (`@incremental partition=<column>`) \
+                                 support `--partition-key`",
+                                id.logical_name()
+                            )))
+                        }
+                    }
+                }
+                _ => None,
+            };
 
             if action == PlanAction::Build {
                 will_build.insert(id.clone());
@@ -841,6 +968,9 @@ impl Planner {
                     }
                     None => full_rebuild = true,
                 }
+                if options.full_refresh && membership != Membership::Dependency {
+                    full_rebuild = true;
+                }
             }
 
             // Schema-change classification can force a full rebuild. The
@@ -878,6 +1008,7 @@ impl Planner {
                     .as_ref()
                     .map(|strategy| strategy.as_str().to_string()),
                 full_rebuild,
+                partition,
                 watermark,
                 desired_version: desired.hash.clone(),
                 current_version,
@@ -938,6 +1069,34 @@ impl Planner {
                     }
                 }
             }
+        }
+
+        // A partition run only ever writes one partition. A model whose
+        // table must be rebuilt (changed strategy or key, incompatible schema)
+        // would be recreated holding that partition alone, so refuse and ask
+        // for a full refresh first. A missing table is fine: the run creates
+        // it with the requested partition, the first step of a backfill.
+        if let Some(model) = models
+            .iter()
+            .find(|model| model.partition.is_some() && model.exists && model.full_rebuild)
+        {
+            return Err(EngineError::InvalidPlan(format!(
+                "model {} needs a full rebuild ({}); run it with `--full-refresh` before \
+                 running single partitions",
+                model.id,
+                model
+                    .reasons
+                    .iter()
+                    .filter(|reason| {
+                        matches!(
+                            reason.kind,
+                            ReasonKind::IncrementalChange | ReasonKind::SchemaChange
+                        )
+                    })
+                    .map(|reason| reason.detail.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )));
         }
 
         let tests = compilation
