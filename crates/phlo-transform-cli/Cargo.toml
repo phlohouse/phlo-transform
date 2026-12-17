@@ -22,6 +22,7 @@ phlo-transform-daemon = { workspace = true }
 phlo-transform-dbt = { workspace = true }
 phlo-transform-clickhouse = { workspace = true }
 phlo-transform-duckdb = { workspace = true }
+phlo-transform-snowflake = { workspace = true }
 phlo-transform-engine = { workspace = true }
 phlo-transform-nessie = { workspace = true }
 phlo-transform-openlineage = { workspace = true }

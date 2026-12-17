@@ -57,7 +57,8 @@ Phlo Transform is an early release (v0.1). The end-to-end workflow —
 compile, plan, run, test, content-addressed state, lineage, contracts,
 diffs, Nessie branch environments and audited promotion, the daemon API and
 dbt translation — is implemented and exercised against live
-Trino/Iceberg/Nessie, ClickHouse, Postgres and DuckDB. Known limitations are called out
+Trino/Iceberg/Nessie, ClickHouse, Snowflake (through the fakesnow
+emulator), Postgres and DuckDB. Known limitations are called out
 in the [release notes](docs/v0.1-release-notes.md); per-area implementation
 status is tracked in [docs/roadmap/](docs/roadmap/README.md).
 
@@ -98,6 +99,15 @@ export PHLO_CLICKHOUSE_ENDPOINT=http://localhost:8123
 export PHLO_CLICKHOUSE_USER=default
 export PHLO_CLICKHOUSE_PASSWORD=...
 phlo-transform --root <workspace> run --adapter clickhouse
+
+# Engine — Snowflake target (a model's catalog is its database; credentials
+# come only from the environment: a programmatic access token, or a key-pair
+# private key file)
+export PHLO_SNOWFLAKE_ACCOUNT=myorg-myaccount
+export PHLO_SNOWFLAKE_USER=PHLO
+export PHLO_SNOWFLAKE_WAREHOUSE=TRANSFORM_WH
+export PHLO_SNOWFLAKE_TOKEN=...
+phlo-transform --root <workspace> run --adapter snowflake
 
 # What this binary supports (adapters, features, contract version)
 phlo-transform capabilities --json

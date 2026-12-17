@@ -2189,8 +2189,49 @@ fn capabilities_report_adapters_and_features_without_a_workspace() {
     };
     assert!(names("adapters").contains(&"trino".to_string()));
     assert!(names("adapters").contains(&"duckdb".to_string()));
+    assert!(names("adapters").contains(&"clickhouse".to_string()));
+    assert!(names("adapters").contains(&"snowflake".to_string()));
     assert!(names("features").contains(&"full_refresh".to_string()));
     assert!(names("features").contains(&"partition_key".to_string()));
+}
+
+#[test]
+fn snowflake_credentials_come_from_one_source() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(workspace.path().join("transforms/shop")).expect("dirs");
+    std::fs::write(
+        workspace.path().join("transforms/shop/orders.sql"),
+        "select 1 as id\n",
+    )
+    .expect("model");
+    let root = workspace.path().to_str().expect("utf-8 path");
+    let snowflake = |token: Option<&str>, key: Option<&str>| {
+        let mut command = Command::cargo_bin("phlo-transform").expect("binary builds");
+        command
+            .args(["--root", root, "plan", "--adapter", "snowflake", "--json"])
+            .env("PHLO_SNOWFLAKE_ACCOUNT", "myorg-account")
+            .env("PHLO_SNOWFLAKE_USER", "phlo")
+            .env("PHLO_SNOWFLAKE_ENDPOINT", "http://127.0.0.1:9")
+            .env_remove("PHLO_SNOWFLAKE_TOKEN")
+            .env_remove("PHLO_SNOWFLAKE_PRIVATE_KEY")
+            .env_remove("PHLO_SNOWFLAKE_PRIVATE_KEY_FILE");
+        if let Some(token) = token {
+            command.env("PHLO_SNOWFLAKE_TOKEN", token);
+        }
+        if let Some(key) = key {
+            command.env("PHLO_SNOWFLAKE_PRIVATE_KEY", key);
+        }
+        let output = command.output().expect("runs");
+        assert!(!output.status.success(), "{output:?}");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    assert!(snowflake(None, None).contains("needs PHLO_SNOWFLAKE_TOKEN"));
+    assert!(snowflake(Some("token"), Some("key")).contains("not both"));
+    assert!(!snowflake(Some("secret-token"), None).contains("secret-token"));
 }
 
 #[test]
