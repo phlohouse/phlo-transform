@@ -78,8 +78,11 @@ pub fn classify_schema_change(
                 raise(SchemaChangeSafety::Review);
             } else if desired.data_type.is_numeric()
                 && column.data_type.is_numeric()
-                && DataType::widen(&desired.data_type, &column.data_type) == desired.data_type
+                && (DataType::widen(&desired.data_type, &column.data_type) == desired.data_type
+                    || DataType::widen(&desired.data_type, &column.data_type) == column.data_type)
             {
+                // Numeric widening either way: the column widens, or the
+                // narrower output fits the existing wider column.
                 raise(SchemaChangeSafety::Review);
             } else {
                 raise(SchemaChangeSafety::Error);
@@ -284,6 +287,11 @@ mod tests {
         assert_eq!(
             classify_schema_change(&[column(DataType::Varchar)], &[column(DataType::Integer)]),
             SchemaChangeSafety::Error
+        );
+        // A narrower numeric output fits the wider column already there.
+        assert_eq!(
+            classify_schema_change(&[column(DataType::BigInt)], &[column(DataType::Double)]),
+            SchemaChangeSafety::Review
         );
     }
 }

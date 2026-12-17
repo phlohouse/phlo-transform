@@ -83,5 +83,18 @@ jobs:
       - name: ClickHouse integration test
         run: cargo test -p phlo-transform-clickhouse --test clickhouse_e2e -- --ignored
 
+      # fakesnow emulates the Snowflake SQL API on DuckDB, so the adapter's
+      # wire protocol, merges, partitions and metadata reads run without an
+      # account.
+      - name: Snowflake integration test (fakesnow)
+        run: |
+          pipx install 'fakesnow[server]==0.14.1'
+          fakesnow -s --port 8999 > /tmp/fakesnow.log 2>&1 &
+          for _ in $(seq 60); do
+            curl -s -o /dev/null http://127.0.0.1:8999/ && break
+            sleep 1
+          done
+          cargo test -p phlo-transform-snowflake --test snowflake_e2e -- --ignored
+
       - name: CLI golden-path integration test
         run: cargo test -p phlo-transform-cli --test golden_path -- --ignored

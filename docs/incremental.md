@@ -114,7 +114,8 @@ and only advance it after a successful build.
 - added nullable column → safe;
 - numeric widening → review;
 - removed column → full rebuild required;
-- incompatible narrowing/type change → error.
+- numeric output narrower than the existing column (it fits) → review;
+- incompatible type change → error.
 
 ## Tests
 

@@ -7,6 +7,7 @@ members = [
     "crates/phlo-transform-nessie",
     "crates/phlo-transform-trino",
     "crates/phlo-transform-clickhouse",
+    "crates/phlo-transform-snowflake",
     "crates/phlo-transform-daemon",
     "crates/phlo-transform-dbt",
     "crates/phlo-transform-duckdb",
@@ -33,6 +34,7 @@ phlo-transform-openlineage = { path = "crates/phlo-transform-openlineage", versi
 phlo-transform-sql = { path = "crates/phlo-transform-sql", version = "0.1.0" }
 phlo-transform-trino = { path = "crates/phlo-transform-trino", version = "0.1.0" }
 phlo-transform-clickhouse = { path = "crates/phlo-transform-clickhouse", version = "0.1.0" }
+phlo-transform-snowflake = { path = "crates/phlo-transform-snowflake", version = "0.1.0" }
 
 # External crates.
 async-trait = "0.1"
@@ -49,6 +51,8 @@ postgres = "0.19.10"
 tokio-postgres-rustls = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
+aws-lc-rs = "1"
+base64 = "0.22"
 rustls-pki-types = { version = "1", features = ["std"] }
 rusqlite = { version = "0.40", features = ["bundled", "functions"] }
 serde = { version = "1", features = ["derive"] }

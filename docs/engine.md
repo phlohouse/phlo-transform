@@ -16,6 +16,7 @@ crates/
 ├── phlo-transform-trino/    Trino HTTP adapter
 ├── phlo-transform-duckdb/   in-process DuckDB adapter
 ├── phlo-transform-clickhouse/ ClickHouse HTTP adapter
+├── phlo-transform-snowflake/ Snowflake SQL API adapter
 ├── phlo-transform-nessie/   Nessie REST + in-memory clients
 ├── phlo-transform-openlineage/  canonical lineage graph → OpenLineage export
 ├── phlo-transform-dbt/      dbt project translator
@@ -157,6 +158,34 @@ in portable names (`Nullable(Int64)` becomes `bigint`), `source_state` reads
 the active parts' row count and newest modification time, and server error
 codes become adapter codes (`CLICKHOUSE_60`), with overload and timeout codes
 marked retryable.
+
+The Snowflake adapter (`phlo-transform-snowflake`) speaks the Snowflake SQL
+API v2 (`--adapter snowflake`, `PHLO_SNOWFLAKE_ACCOUNT`, `PHLO_SNOWFLAKE_USER`,
+`PHLO_SNOWFLAKE_WAREHOUSE`, `PHLO_SNOWFLAKE_DATABASE`, `PHLO_SNOWFLAKE_ROLE`,
+and `PHLO_SNOWFLAKE_ENDPOINT` to override `https://<account>.snowflakecomputing.com`).
+Credentials come only from the environment, and exactly one kind must be set:
+a programmatic access token in `PHLO_SNOWFLAKE_TOKEN`, or an unencrypted
+PKCS#8 RSA key registered on the user (`PHLO_SNOWFLAKE_PRIVATE_KEY_FILE` or
+`PHLO_SNOWFLAKE_PRIVATE_KEY`), from which the adapter signs one-hour key-pair
+JWTs and re-signs them before they expire. Statements that run past the API's
+synchronous window are polled by handle, multi-partition results are fetched
+in full, and cancellation calls the statement's cancel endpoint.
+
+A model's catalog is its Snowflake database. Phlo Transform quotes
+identifiers in lower case, while Snowflake folds unquoted names to upper case,
+so the adapter upper-cases quoted all-lower-case identifiers before sending a
+statement (`"shop__orders"` becomes `"SHOP__ORDERS"`, which unquoted SQL in
+Snowflake worksheets reaches as `shop__orders`) and reports column names back
+in lower case. Keyed incremental models use Snowflake's native `MERGE`;
+partition replacement is a `DELETE` then `INSERT`. Column types are reported
+in portable names (`NUMBER(38,0)` becomes `bigint`), `source_state` reads
+`INFORMATION_SCHEMA.TABLES` (`LAST_ALTERED`, `ROW_COUNT`, `BYTES`), and SQL
+API error codes become adapter codes (`SNOWFLAKE_002003`); authentication
+failures are `SNOWFLAKE_AUTH`, and throttling, timeouts and server errors are
+retryable. CI runs the live test against the
+[fakesnow](https://github.com/tekumara/fakesnow) emulator; set
+`PHLO_TEST_SNOWFLAKE_ENDPOINT`, `_ACCOUNT`, `_USER`, `_TOKEN` and
+`_WAREHOUSE` to run it against a real account.
 
 The DuckDB adapter (`phlo-transform-duckdb`) embeds DuckDB in-process and is
 the zero-infrastructure local path. `merge` is emulated as delete-then-insert

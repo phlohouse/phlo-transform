@@ -30,6 +30,7 @@ use phlo_transform_engine::{
     Runner, SqliteStateStore, StateStore,
 };
 use phlo_transform_nessie::{NessieClient, NessieConfig, NessieRestClient};
+use phlo_transform_snowflake::{SnowflakeAdapter, SnowflakeAuth, SnowflakeConfig};
 use phlo_transform_trino::{TrinoAdapter, TrinoConfig};
 
 #[derive(Debug, Parser)]
@@ -100,8 +101,8 @@ struct Cli {
     #[arg(long, global = true, value_name = "YYYY-MM-DD")]
     partition_key: Option<String>,
 
-    /// Execution adapter: `trino`, `duckdb` or `clickhouse`. Defaults to
-    /// `trino` when a Trino endpoint is configured.
+    /// Execution adapter: `trino`, `duckdb`, `clickhouse` or `snowflake`.
+    /// Defaults to `trino` when a Trino endpoint is configured.
     #[arg(long, global = true)]
     adapter: Option<String>,
 
@@ -151,6 +152,35 @@ struct Cli {
     /// (`PHLO_CLICKHOUSE_DATABASE`).
     #[arg(long, global = true)]
     clickhouse_database: Option<String>,
+
+    /// Snowflake account identifier for `--adapter snowflake`, e.g.
+    /// `myorg-myaccount` (`PHLO_SNOWFLAKE_ACCOUNT`). Credentials come from
+    /// the environment only: `PHLO_SNOWFLAKE_TOKEN` (programmatic access
+    /// token) or `PHLO_SNOWFLAKE_PRIVATE_KEY_FILE` /
+    /// `PHLO_SNOWFLAKE_PRIVATE_KEY` (unencrypted PKCS#8 PEM, key-pair JWT).
+    #[arg(long, global = true)]
+    snowflake_account: Option<String>,
+
+    /// Snowflake user (`PHLO_SNOWFLAKE_USER`).
+    #[arg(long, global = true)]
+    snowflake_user: Option<String>,
+
+    /// Warehouse statements run on (`PHLO_SNOWFLAKE_WAREHOUSE`).
+    #[arg(long, global = true)]
+    snowflake_warehouse: Option<String>,
+
+    /// Session database (`PHLO_SNOWFLAKE_DATABASE`).
+    #[arg(long, global = true)]
+    snowflake_database: Option<String>,
+
+    /// Session role (`PHLO_SNOWFLAKE_ROLE`).
+    #[arg(long, global = true)]
+    snowflake_role: Option<String>,
+
+    /// SQL API base URL; defaults to
+    /// `https://<account>.snowflakecomputing.com` (`PHLO_SNOWFLAKE_ENDPOINT`).
+    #[arg(long, global = true)]
+    snowflake_endpoint: Option<String>,
 
     /// Maximum concurrent model builds (run/apply).
     #[arg(long, alias = "concurrency", global = true, default_value_t = 4)]
@@ -2606,7 +2636,7 @@ struct TestReport {
 type TestOutcome = phlo_transform_engine::TestOutcome;
 
 /// The execution adapters this binary ships, by the SQL dialect they speak.
-const ADAPTERS: &[&str] = &["trino", "duckdb", "clickhouse"];
+const ADAPTERS: &[&str] = &["trino", "duckdb", "clickhouse", "snowflake"];
 
 /// Run features a host can rely on, reported by `capabilities`.
 const FEATURES: &[&str] = &[
@@ -2645,6 +2675,7 @@ fn build_adapter(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
     match cli.adapter.as_deref() {
         Some("duckdb") => return build_duckdb(cli),
         Some("clickhouse") => return build_clickhouse(cli),
+        Some("snowflake") => return build_snowflake(cli),
         Some("trino") | None => {}
         Some(other) => {
             return Err(format!(
@@ -2710,6 +2741,54 @@ fn build_clickhouse(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
     config.password = setting(&None, "PHLO_CLICKHOUSE_PASSWORD");
     config.database = setting(&cli.clickhouse_database, "PHLO_CLICKHOUSE_DATABASE");
     let adapter = ClickHouseAdapter::new(config).map_err(|error| error.to_string())?;
+    Ok(Arc::new(adapter))
+}
+
+fn build_snowflake(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
+    let setting = |flag: &Option<String>, variable: &str| {
+        flag.clone()
+            .or_else(|| std::env::var(variable).ok())
+            .filter(|value| !value.is_empty())
+    };
+    let account = setting(&cli.snowflake_account, "PHLO_SNOWFLAKE_ACCOUNT").ok_or_else(|| {
+        "--adapter snowflake needs --snowflake-account or PHLO_SNOWFLAKE_ACCOUNT".to_string()
+    })?;
+    let user = setting(&cli.snowflake_user, "PHLO_SNOWFLAKE_USER").ok_or_else(|| {
+        "--adapter snowflake needs --snowflake-user or PHLO_SNOWFLAKE_USER".to_string()
+    })?;
+    let key_file = setting(&None, "PHLO_SNOWFLAKE_PRIVATE_KEY_FILE");
+    let key = match key_file {
+        Some(path) => Some(
+            std::fs::read_to_string(&path)
+                .map_err(|error| format!("PHLO_SNOWFLAKE_PRIVATE_KEY_FILE {path}: {error}"))?,
+        ),
+        None => setting(&None, "PHLO_SNOWFLAKE_PRIVATE_KEY"),
+    };
+    let auth = match (setting(&None, "PHLO_SNOWFLAKE_TOKEN"), key) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "set either PHLO_SNOWFLAKE_TOKEN or a PHLO_SNOWFLAKE_PRIVATE_KEY, not both"
+                    .to_string(),
+            )
+        }
+        (Some(token), None) => SnowflakeAuth::Token(token),
+        (None, Some(private_key_pem)) => SnowflakeAuth::KeyPair { private_key_pem },
+        (None, None) => {
+            return Err(
+                "--adapter snowflake needs PHLO_SNOWFLAKE_TOKEN (programmatic access \
+                        token) or PHLO_SNOWFLAKE_PRIVATE_KEY_FILE (key-pair authentication)"
+                    .to_string(),
+            )
+        }
+    };
+    let mut config = SnowflakeConfig::new(account, user, auth);
+    if let Some(endpoint) = setting(&cli.snowflake_endpoint, "PHLO_SNOWFLAKE_ENDPOINT") {
+        config.endpoint = endpoint;
+    }
+    config.warehouse = setting(&cli.snowflake_warehouse, "PHLO_SNOWFLAKE_WAREHOUSE");
+    config.database = setting(&cli.snowflake_database, "PHLO_SNOWFLAKE_DATABASE");
+    config.role = setting(&cli.snowflake_role, "PHLO_SNOWFLAKE_ROLE");
+    let adapter = SnowflakeAdapter::new(config).map_err(|error| error.to_string())?;
     Ok(Arc::new(adapter))
 }
 
