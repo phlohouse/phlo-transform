@@ -128,6 +128,12 @@ pub struct RunParams {
     pub base: Option<String>,
     #[serde(default)]
     pub force: bool,
+    /// Rebuild the selection from scratch (the CLI's `--full-refresh`).
+    #[serde(default)]
+    pub full_refresh: bool,
+    /// Rebuild one partition (the CLI's `--partition-key`), an ISO date.
+    #[serde(default)]
+    pub partition_key: Option<String>,
     pub run_tests: Option<bool>,
     /// Extra attempts for retryable adapter failures (the CLI's
     /// `--retries`, default 0).
@@ -623,6 +629,8 @@ mod tests {
             environment: None,
             base: None,
             force: false,
+            full_refresh: false,
+            partition_key: None,
             run_tests: None,
             retries: None,
         })
@@ -634,6 +642,8 @@ mod tests {
             environment: Some(environment.to_string()),
             base: None,
             force: false,
+            full_refresh: false,
+            partition_key: None,
             run_tests: None,
             retries: None,
         })

@@ -63,7 +63,7 @@ Response: `{"operation": {...}, "replayed": false}`.
 
 | Kind | CLI equivalent | Params | Needs |
 |---|---|---|---|
-| `run` | `run [selectors] --ref --from --force --retries` | `selectors`, `environment`, `base`, `force`, `run_tests`, `retries` | adapter |
+| `run` | `run [selectors] --ref --from --force --full-refresh --partition-key --retries` | `selectors`, `environment`, `base`, `force`, `full_refresh`, `partition_key`, `run_tests`, `retries` | adapter |
 | `resume` | `run --resume <run> [--retries]` | `run`, `retries` | adapter + state |
 | `retry_failed` | `run --retry-failed <run> [--retries]` | `run`, `retries` | adapter + state |
 | `test` | `test [selectors] --ref --from` | `selectors`, `environment`, `base` | adapter |

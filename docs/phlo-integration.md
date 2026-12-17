@@ -12,7 +12,14 @@ from this CLI's JSON reports.
 | `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, depends_on, sources}`, `tests[].{name, targets}`, `sources[].name` |
 | `run --json` | `status`, `run_id`, `plan_id`, `counts`, `models[].{model, duration_ms, query_id}`, `tests[].{test, status, row_count, error}` |
 | `test --json` | `tests[].{test, status, row_count, error}` |
+| `capabilities --json` | `version`, `contract`, `adapters[]`, `features[]` |
 | `check --json`, `plan --json`, `lineage --json`, `doctor --json` | Passed through unchanged by `phlo transform <command> --json` |
+
+`capabilities --json` needs no workspace. A host reads `adapters` to decide
+which query engines it can run on and `features` (`full_refresh`,
+`partition_key`, ...) before passing the matching flags, instead of assuming
+what a binary supports. `contract` is bumped only for a breaking change to
+the fields above.
 
 These fields are treated as a machine-facing API. Additive fields are safe;
 renames or removals need a coordinated adapter change.

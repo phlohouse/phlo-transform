@@ -58,6 +58,8 @@ struct FakeAdapter {
     append_sqls: Arc<Mutex<Vec<String>>>,
     merges: Arc<Mutex<Vec<String>>>,
     replaced_partitions: Arc<Mutex<Vec<String>>>,
+    /// SQL handed to `create_or_replace_table` and `replace_partitions`.
+    write_sqls: Arc<Mutex<Vec<String>>>,
     columns: Arc<Mutex<Vec<ColumnInfo>>>,
     /// Per-relation column metadata (keyed by `relation.display()`); the
     /// shared `columns` list remains the fallback.
@@ -241,6 +243,7 @@ impl FakeAdapter {
             append_sqls: self.append_sqls.clone(),
             merges: self.merges.clone(),
             replaced_partitions: self.replaced_partitions.clone(),
+            write_sqls: self.write_sqls.clone(),
             columns: self.columns.clone(),
             relation_columns: self.relation_columns.clone(),
             relation_counts: self.relation_counts.clone(),
@@ -405,8 +408,9 @@ impl Adapter for FakeAdapter {
     async fn create_or_replace_table(
         &self,
         relation: &Relation,
-        _sql: &str,
+        sql: &str,
     ) -> Result<QueryResult, AdapterError> {
+        self.write_sqls.lock().unwrap().push(sql.to_string());
         self.create(relation, "table-query").await
     }
 
@@ -474,8 +478,9 @@ impl Adapter for FakeAdapter {
         &self,
         relation: &Relation,
         _partition_columns: &[String],
-        _sql: &str,
+        sql: &str,
     ) -> Result<QueryResult, AdapterError> {
+        self.write_sqls.lock().unwrap().push(sql.to_string());
         let display = relation.display();
         self.replaced_partitions
             .lock()
@@ -2647,7 +2652,10 @@ async fn skips_explain_unchanged_and_force_overrides() {
             &compilation,
             &selected,
             environment,
-            &PlanOptions { force: true },
+            &PlanOptions {
+                force: true,
+                ..PlanOptions::default()
+            },
         )
         .await
         .unwrap();
@@ -8692,4 +8700,197 @@ fn a_lineage_artifact_without_created_at_imports_once() {
         1,
         "a timestampless artifact imports once, not once per audit"
     );
+}
+
+async fn plan_with(
+    adapter: Arc<FakeAdapter>,
+    state: Arc<SqliteStateStore>,
+    compilation: &Compilation,
+    options: &PlanOptions,
+) -> Result<phlo_transform_engine::Plan, phlo_transform_engine::EngineError> {
+    Planner::new(adapter, Some(state))
+        .plan(
+            compilation,
+            &Selection::all(compilation),
+            Some("dev".to_string()),
+            options,
+        )
+        .await
+}
+
+async fn apply_plan(
+    adapter: Arc<FakeAdapter>,
+    state: Arc<SqliteStateStore>,
+    compilation: &Compilation,
+    plan: &phlo_transform_engine::Plan,
+) -> phlo_transform_engine::RunResult {
+    Runner::new(adapter, Some(state))
+        .apply(
+            compilation,
+            plan,
+            &RunOptions {
+                environment: Some("dev".to_string()),
+                run_tests: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+}
+
+fn partitioned_events() -> Compilation {
+    compile_models(vec![incremental_with(
+        "select 1 as id, DATE '2026-09-10' as d \
+         union all select 2, DATE '2026-09-11'",
+        IncrementalStrategy::Partition {
+            columns: vec!["d".to_string()],
+        },
+    )])
+}
+
+fn partition_options(value: &str) -> PlanOptions {
+    PlanOptions {
+        partition: Some(value.to_string()),
+        ..PlanOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn partition_run_replaces_only_the_requested_partition() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let compilation = partitioned_events();
+    run_once(adapter.clone(), state.clone(), &compilation, "dev").await;
+    adapter.write_sqls.lock().unwrap().clear();
+
+    // Unchanged state would skip the model; a partition run rebuilds it.
+    let plan = plan_with(
+        adapter.clone(),
+        state.clone(),
+        &compilation,
+        &partition_options("2026-09-11"),
+    )
+    .await
+    .unwrap();
+    let model = &plan.models[0];
+    assert_eq!(model.action, PlanAction::Build);
+    assert_eq!(model.partition.as_ref().unwrap().value, "2026-09-11");
+    assert!(model
+        .reasons
+        .iter()
+        .any(|reason| reason.kind.code() == "partition_run"));
+
+    let result = apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+    assert_eq!(result.status, ExecutionStatus::Passed);
+    assert_eq!(adapter.replaced_partitions.lock().unwrap().len(), 1);
+    let sqls = adapter.write_sqls.lock().unwrap();
+    assert_eq!(sqls.len(), 1);
+    assert!(
+        sqls[0].ends_with("WHERE CAST(\"d\" AS DATE) = DATE '2026-09-11'"),
+        "{}",
+        sqls[0]
+    );
+}
+
+#[tokio::test]
+async fn partition_run_creates_a_missing_table_with_that_partition() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let compilation = partitioned_events();
+    let plan = plan_with(
+        adapter.clone(),
+        state.clone(),
+        &compilation,
+        &partition_options("2026-09-10"),
+    )
+    .await
+    .unwrap();
+    apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+    assert!(adapter.replaced_partitions.lock().unwrap().is_empty());
+    let sqls = adapter.write_sqls.lock().unwrap();
+    assert!(sqls[0].contains("DATE '2026-09-10'"), "{}", sqls[0]);
+}
+
+#[tokio::test]
+async fn partition_run_refuses_models_without_one_partition_column() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let compilation = compile_models(vec![incremental_model("select 1 as id", "id")]);
+    let error = plan_with(
+        adapter,
+        state,
+        &compilation,
+        &partition_options("2026-09-10"),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("cannot run one partition"), "{error}");
+}
+
+#[tokio::test]
+async fn partition_run_refuses_a_table_that_needs_a_rebuild() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    // Built as a key model, then switched to partitions: the table must be
+    // rebuilt, which a one-partition run must not do.
+    let keyed = compile_models(vec![incremental_with(
+        "select 1 as id, DATE '2026-09-10' as d",
+        IncrementalStrategy::Key {
+            columns: vec!["id".to_string()],
+        },
+    )]);
+    run_once(adapter.clone(), state.clone(), &keyed, "dev").await;
+    let error = plan_with(
+        adapter,
+        state,
+        &partitioned_events(),
+        &partition_options("2026-09-10"),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("--full-refresh"), "{error}");
+}
+
+#[tokio::test]
+async fn partition_values_must_be_iso_dates() {
+    for bad in ["2026-02-30", "2026-9-01", "2026-09-01' OR 1=1 --", ""] {
+        let options = partition_options(bad);
+        assert!(options.validate().is_err(), "{bad}");
+    }
+    assert!(partition_options("2024-02-29").validate().is_ok());
+    let both = PlanOptions {
+        full_refresh: true,
+        ..partition_options("2024-02-29")
+    };
+    assert!(both.validate().is_err());
+}
+
+#[tokio::test]
+async fn full_refresh_replaces_an_incremental_table() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let compilation = partitioned_events();
+    run_once(adapter.clone(), state.clone(), &compilation, "dev").await;
+    adapter.write_sqls.lock().unwrap().clear();
+
+    let options = PlanOptions {
+        full_refresh: true,
+        ..PlanOptions::default()
+    };
+    let plan = plan_with(adapter.clone(), state.clone(), &compilation, &options)
+        .await
+        .unwrap();
+    let model = &plan.models[0];
+    assert_eq!(model.action, PlanAction::Build);
+    assert!(model.full_rebuild);
+    assert!(model
+        .reasons
+        .iter()
+        .any(|reason| reason.kind.code() == "full_refresh"));
+    apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+    // A full refresh recreates the table; it never replaces partitions.
+    assert!(adapter.replaced_partitions.lock().unwrap().is_empty());
+    assert_eq!(adapter.write_sqls.lock().unwrap().len(), 1);
 }

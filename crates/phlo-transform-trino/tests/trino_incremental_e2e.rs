@@ -2,7 +2,8 @@
 //!
 //! Starts Nessie + Trino (dynamic Iceberg catalogs), bootstraps an incremental
 //! key model, changes the source, and verifies the next run merges (updates and
-//! inserts) rather than rebuilding, idempotently. Ignored by default.
+//! inserts) rather than rebuilding, idempotently; then runs single
+//! partitions of a partition model and a full refresh. Ignored by default.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -245,4 +246,104 @@ async fn incremental_key_merges_on_trino_iceberg() {
     );
     assert_eq!(report.partitions_added.len(), 1);
     assert_eq!(report.partitions_removed.len(), 1);
+
+    // One-partition runs and full refresh, as Phlo's daily assets use them.
+    adapter
+        .execute(
+            "CREATE TABLE phlo.default.daily_source AS \
+             SELECT 1 AS id, DATE '2026-09-09' AS d, 10 AS amount \
+             UNION ALL SELECT 2, DATE '2026-09-10', 20",
+        )
+        .await
+        .expect("daily source");
+    let daily = || {
+        let mut model = SemanticModel::in_memory(
+            ModelId::parse("assay.daily").unwrap(),
+            "select d, sum(amount) as total from phlo.default.daily_source group by d",
+        );
+        model.config.materialization = Materialization::Incremental;
+        model.config.incremental = Some(IncrementalStrategy::Partition {
+            columns: vec!["d".to_string()],
+        });
+        let mut project = SemanticProject::in_memory(vec![model]);
+        project.defaults = WorkspaceDefaults {
+            materialization: Materialization::Incremental,
+            catalog: Some("phlo".to_string()),
+            schema: Some("default".to_string()),
+        };
+        let compilation = compile(&project);
+        assert!(compilation.is_ok(), "{:?}", compilation.diagnostics);
+        compilation
+    };
+    let run_with = |options: PlanOptions| {
+        let adapter = adapter.clone();
+        let state = state.clone();
+        async move {
+            let compilation = daily();
+            let plan = Planner::new(adapter.clone(), Some(state.clone()))
+                .plan(
+                    &compilation,
+                    &Selection::all(&compilation),
+                    Some("main".to_string()),
+                    &options,
+                )
+                .await
+                .expect("plan");
+            Runner::new(adapter, Some(state))
+                .apply(
+                    &compilation,
+                    &plan,
+                    &RunOptions {
+                        environment: Some("main".to_string()),
+                        run_tests: false,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("apply")
+        }
+    };
+    let totals = || async {
+        adapter
+            .execute("SELECT CAST(d AS VARCHAR), total FROM phlo.default.assay__daily ORDER BY d")
+            .await
+            .expect("read daily")
+            .rows
+    };
+    let partition = |value: &str| PlanOptions {
+        partition: Some(value.to_string()),
+        ..PlanOptions::default()
+    };
+
+    // The first partition run creates the table holding that day only.
+    let run = run_with(partition("2026-09-09")).await;
+    assert_eq!(run.status, phlo_transform_engine::ExecutionStatus::Passed);
+    assert_eq!(totals().await, vec![vec!["2026-09-09", "10"]]);
+    // The next day is added without touching the first.
+    run_with(partition("2026-09-10")).await;
+    assert_eq!(
+        totals().await,
+        vec![vec!["2026-09-09", "10"], vec!["2026-09-10", "20"]]
+    );
+    // Both days change in the source; re-running one day replaces only it.
+    adapter
+        .execute("UPDATE phlo.default.daily_source SET amount = amount + 100")
+        .await
+        .expect("update daily source");
+    run_with(partition("2026-09-10")).await;
+    assert_eq!(
+        totals().await,
+        vec![vec!["2026-09-09", "10"], vec!["2026-09-10", "120"]]
+    );
+    // A full refresh rebuilds every partition.
+    let run = run_with(PlanOptions {
+        full_refresh: true,
+        ..PlanOptions::default()
+    })
+    .await;
+    assert_eq!(run.status, phlo_transform_engine::ExecutionStatus::Passed);
+    assert_eq!(
+        totals().await,
+        vec![vec!["2026-09-09", "110"], vec!["2026-09-10", "120"]]
+    );
 }

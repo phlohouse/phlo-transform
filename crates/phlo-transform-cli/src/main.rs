@@ -86,6 +86,19 @@ struct Cli {
     #[arg(long, global = true)]
     force: bool,
 
+    /// Rebuild selected models from scratch (plan/apply/run): incremental
+    /// models replace their whole table instead of applying their
+    /// incremental operation.
+    #[arg(long, global = true, conflicts_with = "partition_key")]
+    full_refresh: bool,
+
+    /// Rebuild one partition (plan/apply/run): an ISO date. Selected models
+    /// must be incremental with one partition column
+    /// (`@incremental partition=<column>`); their rows are filtered to that
+    /// date and replace that partition only.
+    #[arg(long, global = true, value_name = "YYYY-MM-DD")]
+    partition_key: Option<String>,
+
     /// Execution adapter: `trino` or `duckdb`. Defaults to `trino` when a
     /// Trino endpoint is configured.
     #[arg(long, global = true)]
@@ -416,6 +429,10 @@ enum Command {
     },
     /// Diagnose the workspace and execution environment.
     Doctor,
+    /// Report what this binary supports — its version, JSON contract
+    /// version, execution adapters and run features — so a host can check
+    /// capabilities instead of assuming them. Needs no workspace.
+    Capabilities,
     /// Scaffold a new Phlo workspace at `--root`.
     Init,
     /// Print the last generated manifest artifact.
@@ -502,6 +519,7 @@ async fn run(cli: &Cli) -> Result<ExitCode, String> {
         } => return run_translate(cli, *check, out.as_ref(), *overwrite, *verify),
         Command::Init => return run_init(cli),
         Command::Doctor => return run_doctor(cli).await,
+        Command::Capabilities => return run_capabilities(cli),
         Command::Manifest => return run_manifest(cli),
         Command::Ref { action } => return run_ref(cli, action).await,
         Command::State { action } => return run_state(cli, action),
@@ -679,6 +697,7 @@ async fn run(cli: &Cli) -> Result<ExitCode, String> {
         Command::Explain { model } => run_explain(cli, &compilation, model).await,
         Command::Translate { .. }
         | Command::Doctor
+        | Command::Capabilities
         | Command::Init
         | Command::Manifest
         | Command::Ref { .. }
@@ -1029,12 +1048,21 @@ async fn build_plan(
             compilation,
             &selection,
             environment(cli),
-            &PlanOptions { force: cli.force },
+            &plan_options(cli),
         )
         .await
         .map_err(|error| error.to_string())?;
     plan.git = git.cloned();
     Ok((plan, ArtifactWriter::for_workspace(&cli.root)))
+}
+
+/// The plan options the global flags ask for.
+fn plan_options(cli: &Cli) -> PlanOptions {
+    PlanOptions {
+        force: cli.force,
+        full_refresh: cli.full_refresh,
+        partition: cli.partition_key.clone(),
+    }
 }
 
 /// Open the state store: an explicit `--state`/`PHLO_STATE_URL` location
@@ -2561,13 +2589,50 @@ struct TestReport {
 /// — the daemon's test operation emits the same shape.
 type TestOutcome = phlo_transform_engine::TestOutcome;
 
+/// The execution adapters this binary ships, by the SQL dialect they speak.
+const ADAPTERS: &[&str] = &["trino", "duckdb"];
+
+/// Run features a host can rely on, reported by `capabilities`.
+const FEATURES: &[&str] = &[
+    "full_refresh",
+    "partition_key",
+    "duckdb_setup_sql",
+    "environments",
+    "column_lineage",
+    "trino_password_env",
+];
+
+/// Version of the machine-facing JSON contract (`docs/phlo-integration.md`).
+/// Bumped only for a breaking change; additive fields keep it.
+const CONTRACT_VERSION: u32 = 1;
+
+fn run_capabilities(cli: &Cli) -> Result<ExitCode, String> {
+    let payload = serde_json::json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "contract": CONTRACT_VERSION,
+        "adapters": ADAPTERS,
+        "features": FEATURES,
+    });
+    if cli.json {
+        print_json(&payload)?;
+    } else {
+        println!("phlo-transform {}", env!("CARGO_PKG_VERSION"));
+        println!("contract: {CONTRACT_VERSION}");
+        println!("adapters: {}", ADAPTERS.join(", "));
+        println!("features: {}", FEATURES.join(", "));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn build_adapter(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
     match cli.adapter.as_deref() {
         Some("duckdb") => return build_duckdb(cli),
         Some("trino") | None => {}
         Some(other) => {
             return Err(format!(
-                "unknown adapter `{other}` (expected `trino` or `duckdb`)"
+                "unknown adapter `{other}` (expected one of: {})",
+                ADAPTERS.join(", ")
             ));
         }
     }
@@ -4094,12 +4159,7 @@ async fn run_explain(
         let planner = Planner::new(adapter, state.clone());
         let scoped = Selection::of(compilation, std::slice::from_ref(&id));
         if let Ok(plan) = planner
-            .plan(
-                compilation,
-                &scoped,
-                env.clone(),
-                &PlanOptions { force: cli.force },
-            )
+            .plan(compilation, &scoped, env.clone(), &plan_options(cli))
             .await
         {
             plan_model = plan
