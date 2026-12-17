@@ -180,9 +180,63 @@ impl VisitorMut for RelationRewriter<'_> {
 fn object_name(relation: &Relation) -> ObjectName {
     let mut parts = Vec::with_capacity(3);
     if let Some(catalog) = &relation.catalog {
-        parts.push(ObjectNamePart::Identifier(Ident::new(catalog)));
+        parts.push(ObjectNamePart::Identifier(identifier(catalog)));
     }
-    parts.push(ObjectNamePart::Identifier(Ident::new(&relation.schema)));
-    parts.push(ObjectNamePart::Identifier(Ident::new(&relation.table)));
+    parts.push(ObjectNamePart::Identifier(identifier(&relation.schema)));
+    parts.push(ObjectNamePart::Identifier(identifier(&relation.table)));
     ObjectName(parts)
+}
+
+/// A name part as SQL writes it: bare when it is a plain identifier, quoted
+/// otherwise. A run's catalogue can be named after its branch
+/// (`iceberg_pipeline-run-…`), which unquoted is not valid SQL.
+fn identifier(value: &str) -> Ident {
+    let mut chars = value.chars();
+    let plain = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if plain {
+        Ident::new(value)
+    } else {
+        Ident::with_quote('"', value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendered(catalog: Option<&str>) -> String {
+        object_name(&Relation {
+            catalog: catalog.map(str::to_string),
+            schema: "raw".to_string(),
+            table: "events".to_string(),
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn plain_names_stay_bare() {
+        assert_eq!(rendered(Some("iceberg")), "iceberg.raw.events");
+        assert_eq!(rendered(None), "raw.events");
+    }
+
+    #[test]
+    fn a_branch_catalog_is_quoted() {
+        assert_eq!(
+            rendered(Some("iceberg_pipeline-run-abc")),
+            "\"iceberg_pipeline-run-abc\".raw.events"
+        );
+    }
+
+    #[test]
+    fn a_quote_inside_a_name_is_doubled() {
+        let name = object_name(&Relation {
+            catalog: None,
+            schema: "my schema".to_string(),
+            table: "a\"b".to_string(),
+        });
+        assert_eq!(name.to_string(), "\"my schema\".\"a\"\"b\"");
+    }
 }
