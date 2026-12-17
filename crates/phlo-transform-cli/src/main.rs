@@ -2646,6 +2646,7 @@ const FEATURES: &[&str] = &[
     "environments",
     "column_lineage",
     "trino_password_env",
+    "list_incremental",
 ];
 
 /// Version of the machine-facing JSON contract (`docs/phlo-integration.md`).

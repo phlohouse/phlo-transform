@@ -9,7 +9,7 @@ from this CLI's JSON reports.
 
 | Command | Fields used |
 | --- | --- |
-| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, depends_on, sources}`, `tests[].{name, targets}`, `sources[].name` |
+| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, depends_on, sources, incremental?}`, `tests[].{name, targets}`, `sources[].name` |
 | `run --json` | `status`, `run_id`, `plan_id`, `counts`, `models[].{model, duration_ms, query_id}`, `tests[].{test, status, row_count, error}` |
 | `test --json` | `tests[].{test, status, row_count, error}` |
 | `capabilities --json` | `version`, `contract`, `adapters[]`, `features[]` |
@@ -34,6 +34,10 @@ renames or removals need a coordinated adapter change.
   by the project in the provider-owned table below, because the engine
   resolves sources to physical relations and does not know the ingestion
   assets.
+- `incremental` (`{"strategy": "partition", "columns": ["d"]}`, absent for
+  non-incremental models) tells the host which models can run one partition
+  at a time: a partition model with exactly one column becomes a daily
+  partitioned asset whose runs pass `--partition-key`.
 - Each test whose `targets` include the model becomes a blocking asset check.
 - Materialising an asset runs `run --select <model> --json`; a failed model
   or test becomes a failed asset run, never a silent skip.

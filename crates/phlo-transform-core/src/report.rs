@@ -55,6 +55,9 @@ pub struct ModelSummary {
     pub tags: Vec<String>,
     pub depends_on: Vec<String>,
     pub sources: Vec<String>,
+    /// Incremental strategy and its columns, for incremental models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incremental: Option<crate::IncrementalStrategy>,
 }
 
 /// A custom test in `list`.
@@ -517,6 +520,7 @@ fn model_summary(model: &CompiledModel) -> ModelSummary {
             .source_dependencies()
             .map(|dependency| dependency.logical_name())
             .collect(),
+        incremental: model.config.incremental.clone(),
     }
 }
 

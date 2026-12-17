@@ -337,6 +337,50 @@ fn init_scaffolds_a_runnable_workspace() {
 }
 
 #[test]
+fn list_reports_each_incremental_strategy() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let models = dir.path().join("transforms/shop");
+    std::fs::create_dir_all(&models).expect("dirs");
+    std::fs::write(
+        models.join("daily.sql"),
+        "-- @incremental partition=d\nselect d, sum(amount) as total from raw.orders group by d\n",
+    )
+    .expect("daily");
+    std::fs::write(
+        models.join("orders.sql"),
+        "-- @incremental key=id\nselect id, amount, d from raw.orders\n",
+    )
+    .expect("orders");
+    std::fs::write(
+        models.join("summary.sql"),
+        "select count(*) as orders from shop.orders\n",
+    )
+    .expect("summary");
+    let root = dir.path().to_str().expect("utf-8 path");
+    let output = run(&["--root", root, "--json", "list"]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    let incremental = |name: &str| {
+        report["models"]
+            .as_array()
+            .expect("models")
+            .iter()
+            .find(|model| model["name"] == name)
+            .expect(name)["incremental"]
+            .clone()
+    };
+    assert_eq!(
+        incremental("shop.daily"),
+        serde_json::json!({"strategy": "partition", "columns": ["d"]})
+    );
+    assert_eq!(
+        incremental("shop.orders"),
+        serde_json::json!({"strategy": "key", "columns": ["id"]})
+    );
+    assert!(incremental("shop.summary").is_null());
+}
+
+#[test]
 fn doctor_reports_on_a_workspace() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().to_str().expect("utf-8 path");
