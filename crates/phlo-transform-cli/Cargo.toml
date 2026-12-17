@@ -20,6 +20,7 @@ tokio = { workspace = true }
 phlo-transform-core = { workspace = true }
 phlo-transform-daemon = { workspace = true }
 phlo-transform-dbt = { workspace = true }
+phlo-transform-clickhouse = { workspace = true }
 phlo-transform-duckdb = { workspace = true }
 phlo-transform-engine = { workspace = true }
 phlo-transform-nessie = { workspace = true }

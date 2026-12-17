@@ -57,7 +57,7 @@ Phlo Transform is an early release (v0.1). The end-to-end workflow —
 compile, plan, run, test, content-addressed state, lineage, contracts,
 diffs, Nessie branch environments and audited promotion, the daemon API and
 dbt translation — is implemented and exercised against live
-Trino/Iceberg/Nessie, Postgres and DuckDB. Known limitations are called out
+Trino/Iceberg/Nessie, ClickHouse, Postgres and DuckDB. Known limitations are called out
 in the [release notes](docs/v0.1-release-notes.md); per-area implementation
 status is tracked in [docs/roadmap/](docs/roadmap/README.md).
 
@@ -91,6 +91,16 @@ export PHLO_TRINO_ENDPOINT=http://localhost:8080
 export PHLO_TRINO_CATALOG=memory
 export PHLO_TRINO_SCHEMA=default
 phlo-transform --root <workspace> plan
+
+# Engine — ClickHouse target (databases, no catalogs: leave
+# [transform] default_catalog unset; the password comes from the environment)
+export PHLO_CLICKHOUSE_ENDPOINT=http://localhost:8123
+export PHLO_CLICKHOUSE_USER=default
+export PHLO_CLICKHOUSE_PASSWORD=...
+phlo-transform --root <workspace> run --adapter clickhouse
+
+# What this binary supports (adapters, features, contract version)
+phlo-transform capabilities --json
 
 # Migration and diagnostics
 phlo-transform --root <dbt-project> translate --from dbt --check

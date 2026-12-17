@@ -15,6 +15,7 @@ crates/
 │                            state, artifacts, environments, audit, promotion
 ├── phlo-transform-trino/    Trino HTTP adapter
 ├── phlo-transform-duckdb/   in-process DuckDB adapter
+├── phlo-transform-clickhouse/ ClickHouse HTTP adapter
 ├── phlo-transform-nessie/   Nessie REST + in-memory clients
 ├── phlo-transform-openlineage/  canonical lineage graph → OpenLineage export
 ├── phlo-transform-dbt/      dbt project translator
@@ -142,6 +143,20 @@ directly (`POST /v1/statement`, follow `nextUri`), supports optional basic
 auth and session catalog/schema, returns query IDs, and maps Trino error names
 into adapter error codes. `create_or_replace_table` performs
 `DROP TABLE IF EXISTS` then `CREATE TABLE ... AS`.
+
+The ClickHouse adapter (`phlo-transform-clickhouse`) speaks the ClickHouse
+HTTP interface (`--adapter clickhouse`, `PHLO_CLICKHOUSE_ENDPOINT`,
+`PHLO_CLICKHOUSE_USER`, `PHLO_CLICKHOUSE_DATABASE`; the password only from
+`PHLO_CLICKHOUSE_PASSWORD`). ClickHouse has databases, not catalogs: a
+model's schema is its database and a target that names a catalog is refused.
+Tables are `MergeTree` tables built with `CREATE OR REPLACE TABLE ... AS`;
+ClickHouse has no `MERGE`, so keyed merges and partition replacement are a
+lightweight `DELETE` of the matching rows followed by an `INSERT` (two
+statements, as with Trino partition replacement). Column types are reported
+in portable names (`Nullable(Int64)` becomes `bigint`), `source_state` reads
+the active parts' row count and newest modification time, and server error
+codes become adapter codes (`CLICKHOUSE_60`), with overload and timeout codes
+marked retryable.
 
 The DuckDB adapter (`phlo-transform-duckdb`) embeds DuckDB in-process and is
 the zero-infrastructure local path. `merge` is emulated as delete-then-insert

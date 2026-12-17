@@ -2573,6 +2573,7 @@ dependencies = [
  "duckdb",
  "insta",
  "libc",
+ "phlo-transform-clickhouse",
  "phlo-transform-core",
  "phlo-transform-daemon",
  "phlo-transform-dbt",
@@ -2587,6 +2588,22 @@ dependencies = [
  "tempfile",
  "testcontainers",
  "tokio",
+]
+
+[[package]]
+name = "phlo-transform-clickhouse"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phlo-transform-core",
+ "phlo-transform-engine",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "testcontainers",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
