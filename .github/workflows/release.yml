@@ -77,11 +77,15 @@ jobs:
       - name: Build portable Linux binary
         if: matrix.manylinux != ''
         run: |
+          # Build with the toolchain CI tests: the one pinned in .mise.toml.
+          RUST_VERSION="$(sed -nE 's/^rust = \{ version = "([^"]+)".*/\1/p' .mise.toml)"
+          test -n "$RUST_VERSION"
           docker run --rm \
+            -e RUST_VERSION="$RUST_VERSION" \
             -v "$PWD:/io" \
             -w /io \
             "${{ matrix.manylinux }}" \
-            bash -lc 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.93.0 && source "$HOME/.cargo/env" && cargo build --release --locked -p phlo-transform-cli --target ${{ matrix.target }}'
+            bash -lc 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" && source "$HOME/.cargo/env" && cargo build --release --locked -p phlo-transform-cli --target ${{ matrix.target }}'
 
       - name: Package
         id: package
