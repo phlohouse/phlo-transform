@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use phlo_transform_clickhouse::{ClickHouseAdapter, ClickHouseConfig};
 use phlo_transform_core::{
     compile, git_changes, load_project, parse_selector, resolve_selection, CheckReport,
     Compilation, Diagnostic, GitChanges, InspectReport, ListReport, ModelId, Relation, Selection,
@@ -99,8 +100,8 @@ struct Cli {
     #[arg(long, global = true, value_name = "YYYY-MM-DD")]
     partition_key: Option<String>,
 
-    /// Execution adapter: `trino` or `duckdb`. Defaults to `trino` when a
-    /// Trino endpoint is configured.
+    /// Execution adapter: `trino`, `duckdb` or `clickhouse`. Defaults to
+    /// `trino` when a Trino endpoint is configured.
     #[arg(long, global = true)]
     adapter: Option<String>,
 
@@ -135,6 +136,21 @@ struct Cli {
     /// The schema the Trino connection opens (its session default).
     #[arg(long, global = true)]
     trino_schema: Option<String>,
+
+    /// ClickHouse HTTP endpoint for `--adapter clickhouse`, e.g.
+    /// http://localhost:8123 (`PHLO_CLICKHOUSE_ENDPOINT`). The password is
+    /// read from `PHLO_CLICKHOUSE_PASSWORD` only, never a flag.
+    #[arg(long, global = true)]
+    clickhouse_endpoint: Option<String>,
+
+    /// ClickHouse user (`PHLO_CLICKHOUSE_USER`, default `default`).
+    #[arg(long, global = true)]
+    clickhouse_user: Option<String>,
+
+    /// The database unqualified names resolve in
+    /// (`PHLO_CLICKHOUSE_DATABASE`).
+    #[arg(long, global = true)]
+    clickhouse_database: Option<String>,
 
     /// Maximum concurrent model builds (run/apply).
     #[arg(long, alias = "concurrency", global = true, default_value_t = 4)]
@@ -2590,7 +2606,7 @@ struct TestReport {
 type TestOutcome = phlo_transform_engine::TestOutcome;
 
 /// The execution adapters this binary ships, by the SQL dialect they speak.
-const ADAPTERS: &[&str] = &["trino", "duckdb"];
+const ADAPTERS: &[&str] = &["trino", "duckdb", "clickhouse"];
 
 /// Run features a host can rely on, reported by `capabilities`.
 const FEATURES: &[&str] = &[
@@ -2628,6 +2644,7 @@ fn run_capabilities(cli: &Cli) -> Result<ExitCode, String> {
 fn build_adapter(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
     match cli.adapter.as_deref() {
         Some("duckdb") => return build_duckdb(cli),
+        Some("clickhouse") => return build_clickhouse(cli),
         Some("trino") | None => {}
         Some(other) => {
             return Err(format!(
@@ -2672,6 +2689,27 @@ fn build_adapter(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
     config.catalog = catalog;
     config.schema = schema;
     let adapter = TrinoAdapter::new(config).map_err(|error| error.to_string())?;
+    Ok(Arc::new(adapter))
+}
+
+fn build_clickhouse(cli: &Cli) -> Result<Arc<dyn Adapter>, String> {
+    let setting = |flag: &Option<String>, variable: &str| {
+        flag.clone()
+            .or_else(|| std::env::var(variable).ok())
+            .filter(|value| !value.is_empty())
+    };
+    let endpoint =
+        setting(&cli.clickhouse_endpoint, "PHLO_CLICKHOUSE_ENDPOINT").ok_or_else(|| {
+            "--adapter clickhouse needs --clickhouse-endpoint or PHLO_CLICKHOUSE_ENDPOINT"
+                .to_string()
+        })?;
+    let mut config = ClickHouseConfig::new(endpoint);
+    if let Some(user) = setting(&cli.clickhouse_user, "PHLO_CLICKHOUSE_USER") {
+        config.user = user;
+    }
+    config.password = setting(&None, "PHLO_CLICKHOUSE_PASSWORD");
+    config.database = setting(&cli.clickhouse_database, "PHLO_CLICKHOUSE_DATABASE");
+    let adapter = ClickHouseAdapter::new(config).map_err(|error| error.to_string())?;
     Ok(Arc::new(adapter))
 }
 
