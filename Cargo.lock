@@ -2701,7 +2701,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "csv",
  "phlo-transform-core",
  "phlo-transform-engine",
