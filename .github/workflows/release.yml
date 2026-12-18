@@ -42,7 +42,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             executable: phlo-transform.exe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag || github.ref }}
 
