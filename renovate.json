@@ -1,0 +1,51 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 3,
+  "labels": [
+    "dependencies"
+  ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on monday"
+    ]
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "addLabels": [
+      "security"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "One weekly PR for every minor, patch, digest and lock file update, so a backlog never arrives as dozens of PRs.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest",
+        "lockFileMaintenance"
+      ],
+      "groupName": "weekly dependency updates",
+      "groupSlug": "weekly",
+      "automerge": false
+    },
+    {
+      "description": "Major upgrades arrive together in one separate weekly PR, so a breaking change never holds up the routine updates.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "weekly major updates",
+      "groupSlug": "weekly-major",
+      "automerge": false
+    }
+  ]
+}

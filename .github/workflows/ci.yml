@@ -36,7 +36,7 @@ jobs:
     env:
       PHLO_TEST_POSTGRES_URL: postgres://phlo:phlo@localhost:5432/phlo_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # libduckdb-sys compiles a multi-GB static library; the default
       # runner disk is too small without reclaiming preinstalled tooling.

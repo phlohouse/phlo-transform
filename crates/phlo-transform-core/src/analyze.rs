@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sqlparser::ast::Statement;
 use sqlparser::ast::{
-    BinaryOperator, Expr, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr,
+    BinaryOperator, Expr, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr, InTarget,
     JoinConstraint, JoinOperator, OrderByKind, Query, Select, SelectItem,
     SelectItemQualifiedWildcardKind, SetExpr, TableFactor, TableWithJoins, UnaryOperator,
     WindowType,
@@ -448,7 +448,8 @@ impl<'a> Analyzer<'a> {
                     ));
                     built.scope.relations.push(right);
                 }
-                JoinConstraint::Using(names) => {
+                // `USING (...) AS alias` exposes the same merged columns.
+                JoinConstraint::Using(names) | JoinConstraint::UsingAlias(names, _) => {
                     let using: BTreeSet<String> = names
                         .iter()
                         .filter_map(|name| name.0.last().and_then(|part| part.as_ident()))
@@ -816,8 +817,10 @@ impl<'a> Analyzer<'a> {
                     aggregates: inner.aggregates,
                 }
             }
-            Expr::InList {
-                expr: inner, list, ..
+            Expr::In {
+                expr: inner,
+                target: InTarget::List(list),
+                ..
             } => {
                 let mut inferred = self.infer(inner, scope, model, state);
                 let mut inputs = std::mem::take(&mut inferred.inputs);
@@ -1104,7 +1107,12 @@ impl<'a> Analyzer<'a> {
             | Expr::Array(_)
             | Expr::Map(_)
             | Expr::Struct { .. } => Inferred::unknown(),
-            Expr::Subquery(_) | Expr::Exists { .. } | Expr::InSubquery { .. } => {
+            Expr::Subquery(_)
+            | Expr::Exists { .. }
+            | Expr::In {
+                target: InTarget::Subquery(_),
+                ..
+            } => {
                 state
                     .limitations
                     .insert("subquery expressions are not analysed".to_string());
@@ -1418,7 +1426,11 @@ fn collect_identifiers(expr: &Expr, found: &mut Vec<(Option<String>, String)>) {
         | Expr::IsNotFalse(inner)
         | Expr::IsUnknown(inner)
         | Expr::IsNotUnknown(inner) => collect_identifiers(inner, found),
-        Expr::InList { expr, list, .. } => {
+        Expr::In {
+            expr,
+            target: InTarget::List(list),
+            ..
+        } => {
             collect_identifiers(expr, found);
             for item in list {
                 collect_identifiers(item, found);
