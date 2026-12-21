@@ -1350,12 +1350,20 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Lower-case hex SHA-256 of raw bytes.
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 fn hash_text(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    sha256_hex(text.as_bytes())
 }
 
 fn hash_text_bytes(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    sha256_hex(bytes)
 }
 
 fn fingerprint_outcomes(outcomes: &[ResourceOutcome]) -> String {
@@ -1366,7 +1374,7 @@ fn fingerprint_outcomes(outcomes: &[ResourceOutcome]) -> String {
             hash.push('\n');
         }
     }
-    format!("{:x}", Sha256::digest(hash.as_bytes()))
+    sha256_hex(hash.as_bytes())
 }
 
 /// Result of lowering one model's SQL text.

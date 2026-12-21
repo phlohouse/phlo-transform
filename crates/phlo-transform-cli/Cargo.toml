@@ -34,5 +34,5 @@ duckdb = { workspace = true }
 insta = "1"
 rusqlite = { workspace = true }
 tempfile = "3"
-testcontainers = "0.28"
+testcontainers = "0.29"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

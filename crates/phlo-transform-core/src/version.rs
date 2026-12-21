@@ -190,7 +190,12 @@ where
 
 /// Lower-case hex SHA-256 of a string.
 pub fn sha256_hex(value: &str) -> String {
-    hex(Sha256::digest(value.as_bytes()))
+    sha256_bytes_hex(value.as_bytes())
+}
+
+/// Lower-case hex SHA-256 of raw bytes.
+pub fn sha256_bytes_hex(bytes: &[u8]) -> String {
+    hex(Sha256::digest(bytes))
 }
 
 fn hex(bytes: impl AsRef<[u8]>) -> String {

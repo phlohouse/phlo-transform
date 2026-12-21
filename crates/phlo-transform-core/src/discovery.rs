@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use phlo_transform_sql::{parse_directives, IncrementalStrategy, Materialization};
-use sha2::{Digest, Sha256};
 use walkdir::{DirEntry, WalkDir};
 
 use crate::config::{
@@ -623,7 +622,7 @@ fn load_seeds(
                 .get(stem)
                 .and_then(|seed| seed.schema.clone())
                 .or_else(|| config.seeds.schema.clone()),
-            content_hash: format!("{:x}", Sha256::digest(&bytes)),
+            content_hash: crate::version::sha256_bytes_hex(&bytes),
             columns: seed_columns(&bytes),
         });
     }
