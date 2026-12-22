@@ -381,6 +381,42 @@ fn list_reports_each_incremental_strategy() {
 }
 
 #[test]
+fn list_reports_the_columns_that_identify_a_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let models = dir.path().join("transforms/shop");
+    std::fs::create_dir_all(&models).expect("dirs");
+    for (name, sql) in [
+        (
+            "orders",
+            "-- @incremental key=id\nselect id from raw.orders\n",
+        ),
+        (
+            "lines",
+            "-- @key order_id,line\nselect order_id, line from raw.lines\n",
+        ),
+        ("log", "select id from raw.log\n"),
+    ] {
+        std::fs::write(models.join(format!("{name}.sql")), sql).expect("model");
+    }
+    let root = dir.path().to_str().expect("utf-8 path");
+    let output = run(&["--root", root, "--json", "list"]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    let key = |name: &str| {
+        report["models"]
+            .as_array()
+            .expect("models")
+            .iter()
+            .find(|model| model["name"] == name)
+            .expect(name)["key"]
+            .clone()
+    };
+    assert_eq!(key("shop.orders"), serde_json::json!(["id"]));
+    assert_eq!(key("shop.lines"), serde_json::json!(["order_id", "line"]));
+    assert!(key("shop.log").is_null());
+}
+
+#[test]
 fn doctor_reports_on_a_workspace() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().to_str().expect("utf-8 path");

@@ -58,6 +58,10 @@ pub struct ModelSummary {
     /// Incremental strategy and its columns, for incremental models.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incremental: Option<crate::IncrementalStrategy>,
+    /// Columns that identify a row (`@key`, or the `@incremental key=` that
+    /// implies it).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub key: Vec<String>,
 }
 
 /// A custom test in `list`.
@@ -521,6 +525,14 @@ fn model_summary(model: &CompiledModel) -> ModelSummary {
             .map(|dependency| dependency.logical_name())
             .collect(),
         incremental: model.config.incremental.clone(),
+        key: model
+            .assertions
+            .iter()
+            .find_map(|assertion| match assertion {
+                crate::semantic::Assertion::Unique { columns } => Some(columns.clone()),
+                crate::semantic::Assertion::NotNull { .. } => None,
+            })
+            .unwrap_or_default(),
     }
 }
 
