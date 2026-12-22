@@ -412,7 +412,7 @@ fn list_reports_the_columns_that_identify_a_row() {
             .clone()
     };
     assert_eq!(key("shop.orders"), serde_json::json!(["id"]));
-    assert_eq!(key("shop.lines"), serde_json::json!(["order_id", "line"]));
+    assert_eq!(key("shop.lines"), serde_json::json!(["line", "order_id"]));
     assert!(key("shop.log").is_null());
 }
 

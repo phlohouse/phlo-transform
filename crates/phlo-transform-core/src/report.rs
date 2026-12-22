@@ -58,7 +58,7 @@ pub struct ModelSummary {
     /// Incremental strategy and its columns, for incremental models.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incremental: Option<crate::IncrementalStrategy>,
-    /// Columns that identify a row (`@key`, or the `@incremental key=` that
+    /// Columns that identify a row, sorted by name (`@key`, or the `@incremental key=` that
     /// implies it).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub key: Vec<String>,
