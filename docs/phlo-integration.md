@@ -9,7 +9,7 @@ from this CLI's JSON reports.
 
 | Command | Fields used |
 | --- | --- |
-| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, depends_on, sources, incremental?, key?}`, `tests[].{name, targets}`, `sources[].name` |
+| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, owner?, depends_on, sources, incremental?, key?}`, `tests[].{name, targets}`, `sources[].name` |
 | `run --json` | `status`, `run_id`, `plan_id`, `counts`, `models[].{model, duration_ms, query_id}`, `tests[].{test, status, row_count, error}` |
 | `test --json` | `tests[].{test, status, row_count, error}` |
 | `capabilities --json` | `version`, `contract`, `adapters[]`, `features[]` |
@@ -41,6 +41,8 @@ renames or removals need a coordinated adapter change.
 - `key` (`["order_id", "line"]`, absent without one) names the columns of
   `@key`, or of `@incremental key=`. The host matches rows on it when it
   compares two builds of a model.
+- `owner` (absent when not declared) is the model's `@owner`, or the owner set
+  in configuration. The host records it on the asset.
 - Each test whose `targets` include the model becomes a blocking asset check.
 - Materialising an asset runs `run --select <model> --json`; a failed model
   or test becomes a failed asset run, never a silent skip.

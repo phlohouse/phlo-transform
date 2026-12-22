@@ -337,6 +337,36 @@ fn init_scaffolds_a_runnable_workspace() {
 }
 
 #[test]
+fn list_reports_each_models_owner() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let models = dir.path().join("transforms/shop");
+    std::fs::create_dir_all(&models).expect("dirs");
+    for (name, sql) in [
+        ("orders", "-- @owner sales\nselect id from raw.orders\n"),
+        ("log", "select id from raw.log\n"),
+    ] {
+        std::fs::write(models.join(format!("{name}.sql")), sql).expect("model");
+    }
+    let root = dir.path().to_str().expect("utf-8 path");
+    let output = run(&["--root", root, "--json", "list"]);
+    assert!(output.status.success(), "{}", stdout(&output));
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    let owners: Vec<_> = report["models"]
+        .as_array()
+        .expect("models")
+        .iter()
+        .map(|model| (model["name"].as_str().expect("name"), &model["owner"]))
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            ("shop.log", &serde_json::Value::Null),
+            ("shop.orders", &serde_json::json!("sales")),
+        ]
+    );
+}
+
+#[test]
 fn list_reports_each_incremental_strategy() {
     let dir = tempfile::tempdir().expect("tempdir");
     let models = dir.path().join("transforms/shop");
