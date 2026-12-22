@@ -70,6 +70,8 @@ jobs:
           test -n "$RUST_VERSION"
           rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
           echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
+          # Four DuckDB compiles at once use up the Windows runner's memory.
+          if [ "$RUNNER_OS" = Windows ]; then echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"; fi
 
       - uses: Swatinem/rust-cache@v2
         if: matrix.manylinux == ''
