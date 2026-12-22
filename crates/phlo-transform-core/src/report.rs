@@ -53,6 +53,8 @@ pub struct ModelSummary {
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     pub depends_on: Vec<String>,
     pub sources: Vec<String>,
     /// Incremental strategy and its columns, for incremental models.
@@ -516,6 +518,7 @@ fn model_summary(model: &CompiledModel) -> ModelSummary {
         version: model.version.short().to_string(),
         path: model.path_display(),
         tags: model.config.tags.clone(),
+        owner: model.config.owner.clone(),
         depends_on: model
             .model_dependencies()
             .map(|dependency| dependency.logical_name())
