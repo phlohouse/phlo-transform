@@ -406,7 +406,9 @@ fn compiled_sql_rewrites_models_and_preserves_sources() {
     );
     // Workspace relations become physical targets.
     assert!(
-        results.compiled_sql.contains("memory.analytics.assay__raw"),
+        results
+            .compiled_sql
+            .contains(r#""memory"."analytics"."assay__raw""#),
         "{}",
         results.compiled_sql
     );
@@ -443,7 +445,7 @@ fn discovers_and_compiles_custom_tests() {
         .unwrap();
     assert_eq!(test.targets, vec![ModelId::parse("assay.results").unwrap()]);
     assert!(
-        test.compiled_sql.contains("assay.results"),
+        test.compiled_sql.contains(r#""assay"."results""#),
         "{}",
         test.compiled_sql
     );

@@ -756,6 +756,65 @@ fn unqualified_source_appends_trigger_rebuilds_on_duckdb() {
     );
 }
 
+/// A model at the top of `transforms/` lives in the `default` namespace.
+/// `default` is reserved in DuckDB, so a model reading another there only
+/// runs when the compiled reference is quoted.
+#[test]
+fn a_model_reads_another_in_the_default_namespace_on_duckdb() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let duckdb_path = root.join("local.duckdb");
+
+    std::fs::create_dir_all(root.join("transforms")).expect("mkdir");
+    std::fs::write(
+        root.join("transforms/stg_events.sql"),
+        "select id, name from raw.events\n",
+    )
+    .expect("write staging model");
+    std::fs::write(
+        root.join("transforms/events_by_name.sql"),
+        "select name, count(*) as events from stg_events group by name\n",
+    )
+    .expect("write downstream model");
+
+    {
+        let connection = duckdb::Connection::open(&duckdb_path).expect("open duckdb");
+        connection
+            .execute_batch(
+                "create schema raw;
+                 create table raw.events as
+                     select * from (values (1,'a'),(2,'a'),(3,'b')) t(id,name);",
+            )
+            .expect("seed source");
+    }
+
+    let output = run_unchecked(&[
+        "--root",
+        root.to_str().expect("utf-8"),
+        "--adapter",
+        "duckdb",
+        "--duckdb-path",
+        duckdb_path.to_str().expect("utf-8"),
+        "run",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}{}",
+        stdout(&output),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let connection = duckdb::Connection::open(&duckdb_path).expect("open duckdb");
+    let count: i64 = connection
+        .query_row(
+            "select events from \"default\".events_by_name where name = 'a'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read downstream model");
+    assert_eq!(count, 2);
+}
+
 /// Positional selectors scope the plan; dependency closure pulls in what
 /// the selection needs and says so.
 #[test]
