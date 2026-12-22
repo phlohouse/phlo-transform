@@ -61,17 +61,18 @@ defaults and error guidance apply unless `PHLO_TRANSFORM_ADAPTER` is set.
 
 ## Version compatibility
 
-The provider pins a release for `phlo transform install`
-(`PHLO_TRANSFORM_RELEASE_VERSION`, default `0.1.0`) and verifies the release
-archive checksum. The JSON contract above is what makes an independently
+`phlo transform install` downloads the engine of the commit phlo pins from the
+engine image below. The JSON contract above is what makes an independently
 released engine safe to upgrade.
 
 ## Engine image
 
-Every commit on `main` publishes the Linux engine binary as a scratch image,
-`ghcr.io/phlohouse/phlo-transform-engine:<full commit SHA>` (linux/amd64 and
-linux/arm64, built on manylinux_2_28 so it runs on any glibc 2.28+ base).
-Phlo pins one commit and its image digest, and its Dagster and API images
-copy `/phlo-transform` from that image instead of compiling the engine, so a
-lakehouse's first start no longer spends 15 to 20 minutes on a Rust build.
-`workflow_dispatch` with a commit SHA publishes the image for an older commit.
+Every commit on `main` publishes the engine binary as a scratch image,
+`ghcr.io/phlohouse/phlo-transform-engine:<full commit SHA>`, for linux/amd64,
+linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64. The Linux binaries
+are built on manylinux_2_28, so they run on any glibc 2.28+ base. Phlo pins one
+commit and its image digest. Its service images copy `/phlo-transform` from that
+image, and `phlo transform install` downloads the binary for the machine it runs
+on (`phlo-transform.exe` on Windows), so neither spends 15 to 20 minutes on a
+Rust build. `workflow_dispatch` with a commit SHA publishes the image for an
+older commit.
