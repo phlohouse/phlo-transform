@@ -31,7 +31,7 @@ jobs:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -83,8 +83,17 @@ jobs:
           sudo docker image prune --all --force
           df -h /
 
-      - uses: jdx/mise-action@v2
+      # Build with the toolchain CI tests: the one pinned in .mise.toml. The
+      # runners have rustup; mise itself cannot be installed on the Windows one.
+      - name: Install the pinned Rust
         if: matrix.manylinux == ''
+        shell: bash
+        run: |
+          RUST_VERSION="$(sed -nE 's/^rust = \{ version = "([^"]+)".*/\1/p' .mise.toml)"
+          test -n "$RUST_VERSION"
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
+          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
+
       - uses: Swatinem/rust-cache@v2
         if: matrix.manylinux == ''
 
@@ -93,7 +102,6 @@ jobs:
         if: matrix.manylinux == ''
         shell: bash
         run: |
-          rustup target add ${{ matrix.target }}
           cargo build --release --locked -p phlo-transform-cli --target ${{ matrix.target }}
 
       - name: Build portable Linux binary
