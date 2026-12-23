@@ -128,14 +128,7 @@ pub fn load_project(workspace_root: &Path) -> Result<SemanticProject, Vec<Diagno
 
     models.sort_by(|left, right| left.id.cmp(&right.id));
 
-    let contracts = normalized_sections(&config);
-    for model in &mut models {
-        if let Some(section) = contracts.get(&model.id.logical_name()) {
-            model.contract = contract_from_section(section);
-            apply_incremental_config(&mut model.config, section);
-            apply_diff_config(&mut model.config, section);
-        }
-    }
+    apply_model_sections(&config, &mut models, &mut diagnostics);
 
     let tests = load_tests(workspace_root, &mut diagnostics, &mut walk_warnings);
     let seeds = load_seeds(workspace_root, &config, &mut diagnostics);
@@ -192,16 +185,45 @@ fn workspace_defaults(config: &PhloConfig, diagnostics: &mut Vec<Diagnostic>) ->
     }
 }
 
-/// Normalise `[model.<name>...]` sections, accepting dotted or underscored keys.
-fn normalized_sections(config: &PhloConfig) -> BTreeMap<String, ModelContractConfig> {
-    let mut sections = BTreeMap::new();
+/// Apply each `[model.<name>]` section to the model it names. The name is the
+/// model's own (`"gold.daily_sales"`) or, so that it needs no quotes, the same
+/// with underscores for the dots (`gold_daily_sales`). A name that fits no
+/// model is an error: its contract would otherwise be ignored in silence.
+fn apply_model_sections(
+    config: &PhloConfig,
+    models: &mut [SemanticModel],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     for (key, section) in &config.model {
-        sections.insert(key.clone(), section.clone());
-        if key.contains('_') {
-            sections.insert(key.replace('_', "."), section.clone());
-        }
+        let exact = models
+            .iter()
+            .position(|model| model.id.logical_name() == *key);
+        let matched: Vec<usize> = match exact {
+            Some(index) => vec![index],
+            None => models
+                .iter()
+                .enumerate()
+                .filter(|(_, model)| model.id.logical_name().replace('.', "_") == *key)
+                .map(|(index, _)| index)
+                .collect(),
+        };
+        let problem = match matched.as_slice() {
+            [index] => {
+                let model = &mut models[*index];
+                model.contract = contract_from_section(section);
+                apply_incremental_config(&mut model.config, section);
+                apply_diff_config(&mut model.config, section);
+                continue;
+            }
+            [] => format!("`[model.{key}]` names no model in this workspace"),
+            _ => format!("`[model.{key}]` names more than one model"),
+        };
+        diagnostics.push(
+            Diagnostic::error(codes::CONFIG_INVALID, problem)
+                .with_path("phlo.toml")
+                .with_help("Write the model's full name in quotes: `[model.\"gold.orders\"]`"),
+        );
     }
-    sections
 }
 
 fn contract_from_section(section: &ModelContractConfig) -> Option<ModelContract> {

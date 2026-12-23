@@ -95,15 +95,17 @@ assertions is deferred to the test runtime.
 Explicit contracts are declared in `phlo.toml`:
 
 ```toml
-[model.assay_results.contract]
+[model."assay.results".contract]
 enforced = true
 
-[model.assay_results.columns.experiment_id]
+[model."assay.results".columns.experiment_id]
 type = "VARCHAR"
 nullable = false
 ```
 
-Model keys accept dots (`assay.results`) or underscores (`assay_results`).
+The key is the model's full name in quotes (`"assay.results"`), or the same with
+underscores for the dots (`assay_results`). A key that names no model is an
+error, so a contract is never ignored in silence.
 Contracts validate the inferred output schema: missing columns, type
 mismatches and `nullable = false` violations. Violations are errors when
 `enforced = true`, warnings otherwise. A contract whose input schema is unknown

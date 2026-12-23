@@ -92,7 +92,7 @@ select ...
 A time-window model can also be configured with an overlap:
 
 ```toml
-[model.events.incremental]
+[model."assay.events".incremental]
 strategy = "time-window"
 column = "updated_at"
 overlap = "2h"
