@@ -16,7 +16,7 @@ SQL. No user-written materialisation macros are required.
 Or in `phlo.toml`:
 
 ```toml
-[model.events.incremental]
+[model."assay.events".incremental]
 strategy = "time-window"
 column = "updated_at"
 overlap = "2h"

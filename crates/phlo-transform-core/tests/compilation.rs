@@ -492,6 +492,40 @@ fn discovery_attaches_contracts_and_generates_tests() {
     }));
 }
 
+fn compile_daily_sales(section: &str) -> phlo_transform_core::Compilation {
+    let workspace = tempfile::tempdir().unwrap();
+    let models = workspace.path().join("transforms/gold");
+    std::fs::create_dir_all(&models).unwrap();
+    std::fs::write(
+        models.join("daily_sales.sql"),
+        "select 1 as orders, 'Leeds' as town\n",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.path().join("phlo.toml"),
+        format!("[model.{section}.contract]\nenforced = true\n[model.{section}.columns.city]\ntype = \"VARCHAR\"\n"),
+    )
+    .unwrap();
+    compile(&load_project(workspace.path()).expect("workspace should load"))
+}
+
+/// A model whose own name has an underscore is found by either spelling.
+#[test]
+fn contracts_find_models_with_underscores_in_their_name() {
+    for key in ["\"gold.daily_sales\"", "gold_daily_sales"] {
+        let compilation = compile_daily_sales(key);
+        assert_eq!(codes(&compilation), vec!["TYPE005"], "{key}");
+        assert!(!compilation.is_ok(), "{key}");
+    }
+}
+
+#[test]
+fn a_section_that_names_no_model_is_an_error() {
+    let compilation = compile_daily_sales("daily_sales");
+    assert_eq!(codes(&compilation), vec!["CONFIG001"]);
+    assert!(!compilation.is_ok());
+}
+
 /// `[model.<name>.renames]` lands on the contract so schema and contract
 /// diffs can classify a remove+add pair as a rename.
 #[test]
