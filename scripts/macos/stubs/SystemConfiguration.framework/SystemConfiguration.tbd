@@ -1,0 +1,17 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration'
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:
+      - _SCDynamicStoreCopyProxies
+      - _SCDynamicStoreCreateWithOptions
+      - _kSCDynamicStoreUseSessionKeys
+      - _kSCPropNetProxiesHTTPEnable
+      - _kSCPropNetProxiesHTTPPort
+      - _kSCPropNetProxiesHTTPProxy
+      - _kSCPropNetProxiesHTTPSEnable
+      - _kSCPropNetProxiesHTTPSPort
+      - _kSCPropNetProxiesHTTPSProxy
+...
