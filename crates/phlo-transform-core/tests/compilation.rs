@@ -526,6 +526,33 @@ fn a_section_that_names_no_model_is_an_error() {
     assert!(!compilation.is_ok());
 }
 
+/// Two spellings of one name, such as in two contract files, would undo each other.
+#[test]
+fn two_sections_for_one_model_are_an_error() {
+    let workspace = tempfile::tempdir().unwrap();
+    for (path, text) in [
+        ("transforms/gold/daily_sales.sql", "select 1 as orders\n"),
+        (
+            "contracts/a.toml",
+            "[model.\"gold.daily_sales\".contract]\nenforced = true\n",
+        ),
+        (
+            "contracts/b.toml",
+            "[model.gold_daily_sales.columns.orders]\ntype = \"integer\"\n",
+        ),
+    ] {
+        let path = workspace.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let compilation = compile(&load_project(workspace.path()).expect("workspace should load"));
+    assert_eq!(codes(&compilation), vec!["CONFIG001"]);
+    assert_eq!(
+        compilation.diagnostics[0].path.as_deref(),
+        Some("contracts/b.toml")
+    );
+}
+
 /// `[model.<name>.renames]` lands on the contract so schema and contract
 /// diffs can classify a remove+add pair as a rename.
 #[test]

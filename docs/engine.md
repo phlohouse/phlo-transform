@@ -419,7 +419,8 @@ handful of Git invocations — `rev-parse`, `merge-base`, one
 maps each changed path once: model files by semantic signature (canonical
 SQL + directives, so comment/format-only edits don't count), `seeds/*.csv`
 to their consumers, `tests/*.sql` to their targets, `transform.toml` to
-every model beneath it, `phlo.toml` narrowed by changed section
+every model beneath it, `phlo.toml` and the files that belong to it (see
+[Splitting `phlo.toml`](semantic.md#splitting-phlotoml)) narrowed by changed section
 (`[transform]`/`[dependencies]`/defaults widen to all models). Deleted or
 renamed-away models mark their dependents (they now read a source where a
 model was). Anything not provably narrow widens rather than guesses.

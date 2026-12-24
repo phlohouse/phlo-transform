@@ -170,7 +170,7 @@ fn workspace_defaults(config: &PhloConfig, diagnostics: &mut Vec<Diagnostic>) ->
                     codes::CONFIG_INVALID,
                     format!("unknown default_materialization `{value}`"),
                 )
-                .with_path("phlo.toml")
+                .with_path(config.file_of(&["transform", "default_materialization"]))
                 .with_help("expected `view` or `table`"),
             );
             Materialization::View
@@ -194,6 +194,8 @@ fn apply_model_sections(
     models: &mut [SemanticModel],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    // Which section already set a model, so that a second one cannot undo it.
+    let mut set_by: BTreeMap<usize, &String> = BTreeMap::new();
     for (key, section) in &config.model {
         let exact = models
             .iter()
@@ -208,7 +210,12 @@ fn apply_model_sections(
                 .collect(),
         };
         let problem = match matched.as_slice() {
+            [index] if set_by.contains_key(index) => format!(
+                "`[model.{key}]` and `[model.{}]` are for the same model; keep one of them",
+                set_by[index]
+            ),
             [index] => {
+                set_by.insert(*index, key);
                 let model = &mut models[*index];
                 model.contract = contract_from_section(section);
                 apply_incremental_config(&mut model.config, section);
@@ -220,7 +227,7 @@ fn apply_model_sections(
         };
         diagnostics.push(
             Diagnostic::error(codes::CONFIG_INVALID, problem)
-                .with_path("phlo.toml")
+                .with_path(config.file_of(&["model", key]))
                 .with_help("Write the model's full name in quotes: `[model.\"gold.orders\"]`"),
         );
     }

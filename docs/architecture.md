@@ -151,7 +151,7 @@ Diagnostics are typed, serialisable and carry stable codes. Phase 0 uses:
 | `PROJECT004` | error | invalid pinned model id |
 | `PROJECT005` | error | path cannot be mapped to a transform root |
 | `PROJECT006` | error | model file could not be read |
-| `CONFIG001` | error | invalid `phlo.toml` / `transform.toml` / glob |
+| `CONFIG001` | error | invalid `phlo.toml`, file it includes, contract file, `transform.toml` or glob |
 | `PARSE001` | error | SQL parse failure |
 | `PARSE002` | error | malformed directive |
 | `PARSE003` | warning | unknown directive |
