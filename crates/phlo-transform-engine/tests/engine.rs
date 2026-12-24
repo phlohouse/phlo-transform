@@ -769,6 +769,11 @@ async fn failing_tests_fail_the_run() {
         .tests
         .iter()
         .all(|test| test.status == ExecutionStatus::Failed));
+    // A host needs the query as it ran to show the violating rows.
+    assert!(result
+        .tests
+        .iter()
+        .all(|test| test.sql.as_deref().is_some_and(|sql| !sql.is_empty())));
 }
 
 #[tokio::test]

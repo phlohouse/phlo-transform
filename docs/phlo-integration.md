@@ -10,8 +10,8 @@ from this CLI's JSON reports.
 | Command | Fields used |
 | --- | --- |
 | `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, owner?, depends_on, sources, incremental?, key?}`, `tests[].{name, targets}`, `sources[].name` |
-| `run --json` | `status`, `run_id`, `plan_id`, `counts`, `models[].{model, duration_ms, query_id}`, `tests[].{test, status, row_count, error}` |
-| `test --json` | `tests[].{test, status, row_count, error}` |
+| `run --json` | `status`, `run_id`, `plan_id`, `counts`, `models[].{model, duration_ms, query_id}`, `tests[].{test, status, row_count, failure?, sql?}` |
+| `test --json` | `tests[].{test, status, row_count, failure?, sql?}` |
 | `capabilities --json` | `version`, `contract`, `adapters[]`, `features[]` |
 | `check --json`, `plan --json`, `lineage --json`, `doctor --json` | Passed through unchanged by `phlo transform <command> --json` |
 
@@ -20,6 +20,9 @@ which query engines it can run on and `features` (`full_refresh`,
 `partition_key`, ...) before passing the matching flags, instead of assuming
 what a binary supports. `contract` is bumped only for a breaking change to
 the fields above.
+
+`tests[].sql` is the query that returned violating rows, as it ran. It is only
+present when a test failed that way, so a host can show the rows.
 
 These fields are treated as a machine-facing API. Additive fields are safe;
 renames or removals need a coordinated adapter change.
