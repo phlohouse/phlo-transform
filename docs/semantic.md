@@ -121,7 +121,7 @@ produces a "cannot be fully validated" diagnostic rather than a false failure.
 include = ["config/*.toml"]
 ```
 
-Paths are relative to the workspace and may use `*`, `?`, `[...]` and `**`.
+Paths are relative to the workspace and may use `*`, `?` and `**`.
 Files below `contracts/` are always read and need no entry. Every file has the
 same sections as `phlo.toml`, and the engine reads them as one configuration.
 
