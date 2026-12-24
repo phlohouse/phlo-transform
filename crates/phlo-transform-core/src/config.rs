@@ -4,17 +4,29 @@
 //! materialisation metadata needed by the MVP engine. Everything else is
 //! inferred.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path};
 
+use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
+use walkdir::WalkDir;
 
 use crate::diagnostics::{codes, Diagnostic};
 
-/// Contents of `phlo.toml`.
+/// The workspace's settings file. The rest of its settings may be in the files
+/// that it includes and in [`CONTRACT_FILES`].
+pub const CONFIG_FILE: &str = "phlo.toml";
+/// Read as part of the configuration without being included.
+const CONTRACT_FILES: &str = "contracts/**/*.toml";
+const INCLUDE: &str = "include";
+
+/// Contents of `phlo.toml` and the files that belong to it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct PhloConfig {
+    /// The file that each setting is in.
+    #[serde(skip)]
+    origins: BTreeMap<Vec<String>, String>,
     pub transform: TransformConfig,
     /// Per-model contracts, keyed by model name (dots or underscores).
     pub model: BTreeMap<String, ModelContractConfig>,
@@ -174,23 +186,230 @@ pub struct FolderConfig {
     pub schema: Option<String>,
 }
 
-/// Read `phlo.toml` if present.
-pub fn read_phlo_config(workspace_root: &Path) -> Result<PhloConfig, Diagnostic> {
-    let path = workspace_root.join("phlo.toml");
-    if !path.is_file() {
-        return Ok(PhloConfig::default());
+impl PhloConfig {
+    /// The files that hold the setting at `path` or a part of it.
+    pub fn files_of<'a>(&'a self, path: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+        self.origins
+            .iter()
+            .filter(move |(key, _)| key.iter().zip(path).all(|(have, want)| have == want))
+            .map(|(_, file)| file.as_str())
     }
-    let text = std::fs::read_to_string(&path).map_err(|error| {
-        Diagnostic::error(
-            codes::CONFIG_INVALID,
-            format!("could not read phlo.toml: {error}"),
-        )
-        .with_path("phlo.toml")
-    })?;
-    toml::from_str(&text).map_err(|error| {
-        Diagnostic::error(codes::CONFIG_INVALID, format!("invalid phlo.toml: {error}"))
-            .with_path("phlo.toml")
-    })
+
+    /// The file to name in a message about the setting at `path`.
+    pub fn file_of<'a>(&'a self, path: &'a [&'a str]) -> &'a str {
+        self.files_of(path).last().unwrap_or(CONFIG_FILE)
+    }
+}
+
+/// Which files, besides `phlo.toml` itself, hold the workspace's settings.
+pub struct ConfigFiles {
+    included: Vec<(String, GlobMatcher)>,
+    contracts: GlobMatcher,
+}
+
+impl ConfigFiles {
+    /// Read the `include` list of a `phlo.toml`.
+    pub fn of(main: &str) -> Result<Self, Diagnostic> {
+        let document = parse_table(CONFIG_FILE, main)?;
+        let misplaced = document
+            .get("transform")
+            .and_then(|section| section.get(INCLUDE));
+        if misplaced.is_some() {
+            return Err(invalid(
+                CONFIG_FILE,
+                "`include` is inside `[transform]`; write it above the first section",
+            ));
+        }
+        let patterns: Vec<String> = match document.get(INCLUDE) {
+            None => Vec::new(),
+            Some(value) => value.clone().try_into().map_err(|_| {
+                invalid(
+                    CONFIG_FILE,
+                    "`include` is a list of files, such as [\"config/*.toml\"]",
+                )
+            })?,
+        };
+        let included = patterns
+            .into_iter()
+            .map(|pattern| Ok((pattern.clone(), matcher(&pattern)?)))
+            .collect::<Result<_, Diagnostic>>()?;
+        Ok(Self {
+            included,
+            contracts: matcher(CONTRACT_FILES)?,
+        })
+    }
+
+    /// Whether a workspace-relative path is one of these files.
+    pub fn contains(&self, path: &str) -> bool {
+        path != CONFIG_FILE
+            && (self.contracts.is_match(path)
+                || self.included.iter().any(|(_, glob)| glob.is_match(path)))
+    }
+
+    /// The files in the workspace. An entry that finds none is an error: what
+    /// it should have brought in would otherwise be missing in silence.
+    fn find(&self, workspace_root: &Path) -> Result<BTreeSet<String>, Diagnostic> {
+        let mut found = files_matching(workspace_root, CONTRACT_FILES, &self.contracts);
+        for (pattern, glob) in &self.included {
+            let files = files_matching(workspace_root, pattern, glob);
+            if files.is_empty() {
+                return Err(invalid(
+                    CONFIG_FILE,
+                    format!("`include` names `{pattern}`, and there is no such file"),
+                ));
+            }
+            found.extend(files);
+        }
+        found.remove(CONFIG_FILE);
+        Ok(found)
+    }
+}
+
+fn matcher(pattern: &str) -> Result<GlobMatcher, Diagnostic> {
+    let inside = Path::new(pattern)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    if !inside || pattern.contains(['\\', '[', ']', '{', '}']) || !pattern.ends_with(".toml") {
+        return Err(invalid(
+            CONFIG_FILE,
+            format!("`include` names `{pattern}`; name .toml files in this workspace, such as `config/*.toml`"),
+        ));
+    }
+    GlobBuilder::new(pattern)
+        .literal_separator(true)
+        .build()
+        .map(|glob| glob.compile_matcher())
+        .map_err(|error| invalid(CONFIG_FILE, format!("`include` names `{pattern}`: {error}")))
+}
+
+fn files_matching(workspace_root: &Path, pattern: &str, glob: &GlobMatcher) -> BTreeSet<String> {
+    // Only the folder before the first wildcard can hold a match.
+    let literal = pattern.split(['*', '?']).next().unwrap_or_default();
+    let start = if literal == pattern {
+        workspace_root.join(pattern)
+    } else {
+        workspace_root.join(literal.rsplit_once('/').map_or("", |(folder, _)| folder))
+    };
+    WalkDir::new(start)
+        .follow_links(true)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .filter_map(|entry| {
+            let relative = entry.path().strip_prefix(workspace_root).ok()?;
+            Some(relative.to_string_lossy().replace('\\', "/"))
+        })
+        .filter(|path| glob.is_match(path))
+        .collect()
+}
+
+fn invalid(file: &str, problem: impl std::fmt::Display) -> Diagnostic {
+    Diagnostic::error(
+        codes::CONFIG_INVALID,
+        format!("invalid {}: {problem}", file_name(file)),
+    )
+    .with_path(file)
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn parse_table(file: &str, text: &str) -> Result<toml::Table, Diagnostic> {
+    text.parse().map_err(|error| invalid(file, error))
+}
+
+/// Read one configuration from the files that hold it, `phlo.toml` first.
+///
+/// A setting may be in one file only. Which of two would win is not something
+/// to guess, and a contract could be weakened that way without anyone seeing it.
+pub fn parse_phlo_config(files: &[(String, String)]) -> Result<PhloConfig, Diagnostic> {
+    let mut merged = toml::Table::new();
+    let mut origins = BTreeMap::new();
+    for (file, text) in files {
+        // Each file by itself first, so that a wrong value is reported with its line.
+        toml::from_str::<PhloConfig>(text).map_err(|error| invalid(file, error))?;
+        let table = parse_table(file, text)?;
+        if file != CONFIG_FILE && table.contains_key(INCLUDE) {
+            return Err(invalid(
+                file,
+                format!("only {CONFIG_FILE} can include other files"),
+            ));
+        }
+        merge(&mut merged, table, file, &mut Vec::new(), &mut origins)?;
+    }
+    let mut config: PhloConfig = merged
+        .try_into()
+        .map_err(|error| invalid(CONFIG_FILE, error))?;
+    config.origins = origins;
+    Ok(config)
+}
+
+fn merge(
+    into: &mut toml::Table,
+    from: toml::Table,
+    file: &str,
+    path: &mut Vec<String>,
+    origins: &mut BTreeMap<Vec<String>, String>,
+) -> Result<(), Diagnostic> {
+    for (key, value) in from {
+        path.push(key.clone());
+        match (into.get_mut(&key), value) {
+            (Some(toml::Value::Table(have)), toml::Value::Table(more)) => {
+                merge(have, more, file, path, origins)?;
+            }
+            (Some(_), _) => {
+                let other = origins
+                    .iter()
+                    .find(|(key, _)| key.starts_with(path))
+                    .map_or(CONFIG_FILE, |(_, file)| file);
+                return Err(invalid(
+                    file,
+                    format!(
+                        "`{}` is also set in {other}; keep one of them",
+                        path.join(".")
+                    ),
+                ));
+            }
+            (None, toml::Value::Table(more)) => {
+                origins.insert(path.clone(), file.to_string());
+                let mut table = toml::Table::new();
+                merge(&mut table, more, file, path, origins)?;
+                into.insert(key, toml::Value::Table(table));
+            }
+            (None, value) => {
+                origins.insert(path.clone(), file.to_string());
+                into.insert(key, value);
+            }
+        }
+        path.pop();
+    }
+    Ok(())
+}
+
+/// Read `phlo.toml`, the files it includes and the contracts, as far as they exist.
+pub fn read_phlo_config(workspace_root: &Path) -> Result<PhloConfig, Diagnostic> {
+    let read = |file: &str| {
+        std::fs::read_to_string(workspace_root.join(file)).map_err(|error| {
+            Diagnostic::error(
+                codes::CONFIG_INVALID,
+                format!("could not read {}: {error}", file_name(file)),
+            )
+            .with_path(file)
+        })
+    };
+    let main = if workspace_root.join(CONFIG_FILE).is_file() {
+        read(CONFIG_FILE)?
+    } else {
+        String::new()
+    };
+    let others = ConfigFiles::of(&main)?.find(workspace_root)?;
+    let mut files = vec![(CONFIG_FILE.to_string(), main)];
+    for file in others {
+        let text = read(&file)?;
+        files.push((file, text));
+    }
+    parse_phlo_config(&files)
 }
 
 /// Read an optional `transform.toml` at a root directory.
@@ -221,4 +440,127 @@ pub fn read_root_config(
 fn display_path(directory: &Path, file: &str) -> String {
     let joined = directory.join(file);
     joined.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONTRACT: &str = "[model.\"gold.sales\"]\ncontract = { enforced = true }\n";
+
+    fn read(files: &[(&str, &str)]) -> Result<PhloConfig, Diagnostic> {
+        let workspace = tempfile::tempdir().expect("tempdir");
+        for (path, text) in files {
+            let path = workspace.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, text).expect("write");
+        }
+        read_phlo_config(workspace.path())
+    }
+
+    fn refusal(files: &[(&str, &str)]) -> (String, String) {
+        let diagnostic = read(files).expect_err("should be refused");
+        (diagnostic.path.unwrap_or_default(), diagnostic.message)
+    }
+
+    #[test]
+    fn contracts_are_read_without_being_included() {
+        for files in [
+            vec![("contracts/sales.toml", CONTRACT)],
+            vec![("phlo.toml", ""), ("contracts/gold/sales.toml", CONTRACT)],
+            vec![
+                (
+                    "phlo.toml",
+                    "[model.\"gold.sales\".columns]\ncity = { type = \"varchar\" }\n",
+                ),
+                ("contracts/sales.toml", CONTRACT),
+                ("contracts/uploads/1.json", "{}"),
+            ],
+        ] {
+            let config = read(&files).expect("readable");
+            assert!(config.model["gold.sales"].contract.enforced, "{files:?}");
+        }
+    }
+
+    #[test]
+    fn included_files_are_part_of_the_configuration() {
+        let main =
+            "include = [\"config/*.toml\", \"seeds.toml\"]\n[transform]\ndefault_schema = \"a\"\n";
+        let config = read(&[
+            ("phlo.toml", main),
+            (
+                "config/tables.toml",
+                "[transform]\ndefault_materialization = \"table\"\n",
+            ),
+            (
+                "config/deeper/not.toml",
+                "[transform]\ndefault_schema = \"b\"\n",
+            ),
+            ("seeds.toml", "[seeds]\nschema = \"raw\"\n"),
+        ])
+        .expect("readable");
+        assert_eq!(config.transform.default_schema.as_deref(), Some("a"));
+        assert_eq!(
+            config.transform.default_materialization.as_deref(),
+            Some("table")
+        );
+        assert_eq!(config.seeds.schema.as_deref(), Some("raw"));
+        assert_eq!(
+            config.file_of(&["transform", "default_materialization"]),
+            "config/tables.toml"
+        );
+    }
+
+    #[test]
+    fn a_setting_in_two_files_names_both() {
+        let (path, message) = refusal(&[
+            ("phlo.toml", CONTRACT),
+            (
+                "contracts/sales.toml",
+                "[model.\"gold.sales\"]\ncontract = { enforced = false }\n",
+            ),
+        ]);
+        assert_eq!(path, "contracts/sales.toml");
+        assert!(
+            message.contains("`model.gold.sales.contract.enforced` is also set in phlo.toml"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_mistake_is_reported_with_its_file() {
+        let (path, message) = refusal(&[(
+            "contracts/sales.toml",
+            "[model.\"gold.sales\"]\ncontract = { enforced = 1 }\n",
+        )]);
+        assert_eq!(path, "contracts/sales.toml");
+        assert!(message.contains("line 2"), "{message}");
+    }
+
+    #[test]
+    fn an_include_that_brings_in_nothing_is_refused() {
+        for (main, expected) in [
+            ("include = [\"config/*.toml\"]", "there is no such file"),
+            ("include = [\"missing.toml\"]", "there is no such file"),
+            ("include = [\"../other.toml\"]", "in this workspace"),
+            ("include = [\"/etc/other.toml\"]", "in this workspace"),
+            ("include = [\"phlo.yaml\"]", "name .toml files"),
+            ("include = [\"[ab].toml\"]", "name .toml files"),
+            ("include = \"other.toml\"", "is a list of files"),
+            (
+                "[transform]\ninclude = [\"other.toml\"]",
+                "above the first section",
+            ),
+        ] {
+            let (path, message) = refusal(&[("phlo.toml", main)]);
+            assert_eq!(path, "phlo.toml");
+            assert!(message.contains(expected), "{main}: {message}");
+        }
+        let (path, message) = refusal(&[
+            ("phlo.toml", "include = [\"other.toml\"]"),
+            ("other.toml", "include = [\"third.toml\"]"),
+        ]);
+        assert_eq!(path, "other.toml");
+        assert!(message.contains("only phlo.toml can include"), "{message}");
+    }
 }

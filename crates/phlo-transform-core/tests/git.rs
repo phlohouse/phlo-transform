@@ -359,6 +359,61 @@ fn phlo_toml_defaults_change_marks_everything() {
 }
 
 #[test]
+fn a_contract_file_scopes_the_change_to_its_model() {
+    let root = repo();
+    let contract = "[model.\"assay.raw\".contract]\nenforced = true\n";
+    write(&root, "contracts/raw.toml", contract);
+    let added = changes(&root, "main");
+    assert_eq!(model_names(&added), ["assay.raw"]);
+    assert_eq!(added.models[0].causes[0].path, "contracts/raw.toml");
+
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "contract"]);
+    assert!(model_names(&changes(&root, "main")).is_empty());
+
+    // Moved to another file: the same settings.
+    std::fs::remove_file(root.join("contracts/raw.toml")).expect("remove");
+    write(
+        &root,
+        "phlo.toml",
+        &format!("[transform]\nroots = [\"transforms\"]\n\n{contract}"),
+    );
+    let moved = changes(&root, "main");
+    assert!(model_names(&moved).is_empty(), "{:?}", moved.models);
+
+    // Gone altogether.
+    write(
+        &root,
+        "phlo.toml",
+        "[transform]\nroots = [\"transforms\"]\n",
+    );
+    let removed = changes(&root, "main");
+    assert_eq!(model_names(&removed), ["assay.raw"]);
+    assert_eq!(removed.models[0].causes[0].path, "contracts/raw.toml");
+}
+
+#[test]
+fn an_included_file_counts_as_phlo_toml() {
+    let root = repo();
+    write(
+        &root,
+        "phlo.toml",
+        "include = [\"config/*.toml\"]\n[transform]\nroots = [\"transforms\"]\n",
+    );
+    write(&root, "config/defaults.toml", "[dependencies]\n");
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "split"]);
+    write(
+        &root,
+        "config/defaults.toml",
+        "[transform]\ndefault_materialization = \"table\"\n",
+    );
+    let changes = changes(&root, "main");
+    assert_eq!(model_names(&changes), ["assay.raw", "assay.results"]);
+    assert_eq!(changes.models[0].causes[0].path, "config/defaults.toml");
+}
+
+#[test]
 fn feature_branch_compares_against_merge_base() {
     let root = repo();
     // Feature branch changes raw; main then gains an unrelated file.

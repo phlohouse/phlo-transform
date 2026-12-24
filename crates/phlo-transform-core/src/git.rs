@@ -28,7 +28,9 @@ use phlo_transform_sql::{parse_directives, parse_statements, Dialect, Directives
 use serde::Serialize;
 
 use crate::compiled::Compilation;
-use crate::config::{read_phlo_config, PhloConfig, TransformRootConfig};
+use crate::config::{
+    parse_phlo_config, read_phlo_config, ConfigFiles, PhloConfig, TransformRootConfig, CONFIG_FILE,
+};
 use crate::discovery::model_id_for_path;
 use crate::identity::ModelId;
 use crate::select::SelectionCause;
@@ -417,8 +419,6 @@ pub fn checkout_tree(workspace_root: &Path, git_ref: &str) -> Result<CheckedTree
 /// What a workspace-relative path is to the project.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathKind {
-    /// `phlo.toml` at the workspace root.
-    PhloConfig,
     /// A `transform.toml` at any directory.
     RootConfig,
     /// `seeds/**/*.csv`.
@@ -436,9 +436,7 @@ enum PathKind {
 
 fn classify(path: &str) -> PathKind {
     let name = path.rsplit('/').next().unwrap_or(path);
-    if path == "phlo.toml" {
-        PathKind::PhloConfig
-    } else if path.starts_with(".phlo/") {
+    if path.starts_with(".phlo/") {
         PathKind::Internal
     } else if name == "transform.toml" {
         PathKind::RootConfig
@@ -532,10 +530,7 @@ pub fn changes(
                 PathStatus::Modified | PathStatus::Deleted | PathStatus::Renamed
             ),
             // A renamed transform.toml never compares contents (the scope
-            // itself moved); a renamed phlo.toml still does.
-            PathKind::PhloConfig => {
-                matches!(entry.status, PathStatus::Modified | PathStatus::Renamed)
-            }
+            // itself moved).
             PathKind::RootConfig => matches!(entry.status, PathStatus::Modified),
             _ => false,
         };
@@ -551,10 +546,93 @@ pub fn changes(
     let blobs = blob_contents(&repo, &merge_base, &need)?;
 
     let mut mapped = Mapper::new(compilation, since);
+    let config = config_change(workspace_root, &repo, &merge_base, &prefix, &inside)?;
+    if let Some(change) = &config {
+        mapped.map_phlo_config(change);
+    }
     for entry in inside {
-        mapped.map(workspace_root, &prefix, &entry, &blobs);
+        if config
+            .as_ref()
+            .is_some_and(|change| change.paths.contains(&entry.path))
+        {
+            mapped.paths.push(entry);
+        } else {
+            mapped.map(workspace_root, &prefix, &entry, &blobs);
+        }
     }
     Ok(mapped.finish(merge_base, head, &prefix, outside))
+}
+
+/// `phlo.toml` and the files that hold a part of it, before and after.
+struct ConfigChange {
+    /// The changed ones, workspace-relative.
+    paths: BTreeSet<String>,
+    /// Absent when the files cannot be read as one configuration.
+    old: Option<PhloConfig>,
+    new: Option<PhloConfig>,
+}
+
+/// Compare the configuration as a whole, so that moving a section to another
+/// file is no change. `None` when no file of it was touched.
+fn config_change(
+    workspace_root: &Path,
+    repo: &Path,
+    base: &str,
+    prefix: &Path,
+    inside: &[ChangedPath],
+) -> Result<Option<ConfigChange>, GitError> {
+    let main = join_repo(prefix, CONFIG_FILE);
+    let old_main = blob_contents(repo, base, std::slice::from_ref(&main))?
+        .remove(&main)
+        .flatten()
+        .unwrap_or_default();
+    let new_main = std::fs::read_to_string(workspace_root.join(CONFIG_FILE)).unwrap_or_default();
+    let (old_files, new_files) = (ConfigFiles::of(&old_main), ConfigFiles::of(&new_main));
+    let belongs = |path: &str| {
+        path == CONFIG_FILE
+            || [&old_files, &new_files]
+                .into_iter()
+                .flatten()
+                .any(|files| files.contains(path))
+    };
+    let paths: BTreeSet<String> = inside
+        .iter()
+        .filter(|entry| {
+            let old_path = entry.old_path.as_deref();
+            belongs(&entry.path)
+                || old_path
+                    .and_then(|old| relativize(old, prefix))
+                    .is_some_and(|old| belongs(&old))
+        })
+        .map(|entry| entry.path.clone())
+        .collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+
+    let old = match &old_files {
+        Err(_) => None,
+        Ok(files) => {
+            let listed = git_bytes(repo, &["ls-tree", "-r", "-z", "--name-only", base])?;
+            let others: Vec<String> = String::from_utf8_lossy(&listed)
+                .split('\0')
+                .filter_map(|path| relativize(path, prefix))
+                .filter(|path| files.contains(path))
+                .collect();
+            let wanted: Vec<String> = others.iter().map(|path| join_repo(prefix, path)).collect();
+            let mut texts = blob_contents(repo, base, &wanted)?;
+            let mut parts = vec![(CONFIG_FILE.to_string(), old_main)];
+            for (path, wanted) in others.into_iter().zip(wanted) {
+                parts.push((path, texts.remove(&wanted).flatten().unwrap_or_default()));
+            }
+            parse_phlo_config(&parts).ok()
+        }
+    };
+    Ok(Some(ConfigChange {
+        paths,
+        old,
+        new: read_phlo_config(workspace_root).ok(),
+    }))
 }
 
 /// Accumulates the mapped change set.
@@ -646,7 +724,6 @@ impl<'a> Mapper<'a> {
     ) {
         self.paths.push(entry.clone());
         match classify(&entry.path) {
-            PathKind::PhloConfig => self.map_phlo_config(workspace_root, entry, blobs, prefix),
             PathKind::RootConfig => self.map_root_config(workspace_root, entry, blobs, prefix),
             PathKind::Seed => self.map_seed(workspace_root, prefix, entry, blobs),
             PathKind::Test => self.map_test(entry),
@@ -656,46 +733,38 @@ impl<'a> Mapper<'a> {
         }
     }
 
-    /// `phlo.toml` differs: narrow to the changed sections where possible,
+    /// The configuration differs: narrow to the changed sections where possible,
     /// fall back to every model when the change is broad or unparseable.
-    fn map_phlo_config(
-        &mut self,
-        workspace_root: &Path,
-        entry: &ChangedPath,
-        blobs: &BTreeMap<String, Option<String>>,
-        prefix: &Path,
-    ) {
+    fn map_phlo_config(&mut self, change: &ConfigChange) {
         let since = self.since;
-        let detail = |part: &str| format!("phlo.toml{part} changed since {since}");
+        let detail = |file: &str, part: &str| format!("{file}{part} changed since {since}");
 
-        if matches!(
-            entry.status,
-            PathStatus::Added | PathStatus::Untracked | PathStatus::Deleted
-        ) {
-            self.cause_all(&entry.path, &detail(""));
+        let (Some(old), Some(new)) = (&change.old, &change.new) else {
+            // Cannot compare: treat every changed file as changed throughout.
+            for path in &change.paths {
+                self.cause_all(path, &detail(path, ""));
+            }
             return;
-        }
-
-        let old = blobs
-            .get(
-                &entry
-                    .old_path
-                    .clone()
-                    .unwrap_or_else(|| join_repo(prefix, &entry.path)),
-            )
-            .and_then(|content| content.as_deref())
-            .and_then(|text| toml::from_str::<PhloConfig>(text).ok());
-        let new = read_phlo_config(workspace_root).ok();
-        let (Some(old), Some(new)) = (old, new) else {
-            // Cannot compare — treat the whole file as changed.
-            self.cause_all(&entry.path, &detail(""));
-            return;
+        };
+        // The changed file that holds a setting now, or that held it.
+        let file_of = |path: &[&str]| {
+            new.files_of(path)
+                .chain(old.files_of(path))
+                .find(|file| change.paths.contains(*file))
+                .unwrap_or(CONFIG_FILE)
+                .to_string()
         };
 
         // Defaults, discovery globs and the dependency policy can move any
         // model's identity or version.
         if old.transform != new.transform || old.dependencies != new.dependencies {
-            self.cause_all(&entry.path, &detail(""));
+            let section = if old.transform != new.transform {
+                "transform"
+            } else {
+                "dependencies"
+            };
+            let file = file_of(&[section]);
+            self.cause_all(&file, &detail(&file, ""));
         }
         for key in union_keys(&old.model, &new.model) {
             if old.model.get(key) == new.model.get(key) {
@@ -705,28 +774,32 @@ impl<'a> Mapper<'a> {
             for candidate in [key.clone(), key.replace('_', ".")] {
                 if let Ok(id) = ModelId::parse(&candidate) {
                     if self.compilation.model(&id).is_some() {
-                        self.cause(
-                            id.logical_name(),
-                            entry.path.clone(),
-                            detail(&format!(" [model.{key}]")),
-                        );
+                        let file = file_of(&["model", key]);
+                        let detail = detail(&file, &format!(" [model.{key}]"));
+                        self.cause(id.logical_name(), file, detail);
                     }
                 }
             }
         }
-        let mut seed_names: BTreeSet<String> = BTreeSet::new();
+        let mut seed_names: BTreeMap<String, String> = BTreeMap::new();
         if old.seeds != new.seeds {
-            seed_names.extend(self.compilation.seeds.iter().map(|seed| seed.name.clone()));
+            let file = file_of(&["seeds"]);
+            seed_names.extend(
+                self.compilation
+                    .seeds
+                    .iter()
+                    .map(|seed| (seed.name.clone(), file.clone())),
+            );
         }
         for key in union_keys(&old.seed, &new.seed) {
             if old.seed.get(key) != new.seed.get(key) {
-                seed_names.insert(key.clone());
+                seed_names.insert(key.clone(), file_of(&["seed", key]));
             }
         }
-        for name in seed_names {
+        for (name, file) in seed_names {
             self.mark_seed_consumers(
                 &name,
-                &entry.path,
+                &file,
                 &format!("consumes seed {name}, whose config changed since {since}"),
             );
         }

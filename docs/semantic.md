@@ -92,7 +92,8 @@ assertions is deferred to the test runtime.
 
 ## Contracts
 
-Explicit contracts are declared in `phlo.toml`:
+Explicit contracts are declared in `phlo.toml` or in any `.toml` file below
+`contracts/`, such as one file for each model:
 
 ```toml
 [model."assay.results".contract]
@@ -106,10 +107,31 @@ nullable = false
 The key is the model's full name in quotes (`"assay.results"`), or the same with
 underscores for the dots (`assay_results`). A key that names no model is an
 error, so a contract is never ignored in silence.
+Two sections for one model are an error too.
 Contracts validate the inferred output schema: missing columns, type
 mismatches and `nullable = false` violations. Violations are errors when
 `enforced = true`, warnings otherwise. A contract whose input schema is unknown
 produces a "cannot be fully validated" diagnostic rather than a false failure.
+
+## Splitting `phlo.toml`
+
+`phlo.toml` can bring in other files. The list goes above its first section:
+
+```toml
+include = ["config/*.toml"]
+```
+
+Paths are relative to the workspace and may use `*`, `?`, `[...]` and `**`.
+Files below `contracts/` are always read and need no entry. Every file has the
+same sections as `phlo.toml`, and the engine reads them as one configuration.
+
+- A setting may be in one file only. The same setting in two files is an error
+  that names both.
+- An entry that matches no file is an error.
+- Only `phlo.toml` itself can have `include`.
+
+`--since` compares the configuration as a whole, so moving a section from one
+file to another changes no model.
 
 ## Generated runtime tests
 
