@@ -128,6 +128,10 @@ pub struct TestResult {
     pub query_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<Failure>,
+    /// The query that returned the violating rows, as it ran, so a host can
+    /// show them. Only set when the test failed by returning rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sql: Option<String>,
     pub duration_ms: u64,
 }
 
@@ -2199,6 +2203,7 @@ impl Runner {
                         FailureCategory::Cancelled,
                         "not started",
                     )),
+                    sql: None,
                     duration_ms: 0,
                 };
                 self.persist_test(run_id, &result)?;
@@ -2250,6 +2255,7 @@ impl Runner {
                         FailureCategory::Dependency,
                         reason,
                     )),
+                    sql: None,
                     duration_ms: 0,
                 };
                 self.persist_test(run_id, &result)?;
@@ -2304,6 +2310,7 @@ impl Runner {
                 row_count,
                 query_id,
                 failure,
+                sql: (row_count > 0).then(|| test.compiled_sql.clone()),
                 duration_ms,
             };
             self.persist_test(run_id, &result)?;
