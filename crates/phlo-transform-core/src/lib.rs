@@ -83,6 +83,7 @@ pub use semantic::{
 pub use version::{
     model_version, EmptySourceStateProvider, ModelVersion, SourceStateProvider,
     StaticSourceStateProvider, VersionDetail, VersionInputs, COMPILER_SEMANTICS_VERSION,
+    UNOBSERVED,
 };
 
 /// Load a native workspace and compile it in one step.

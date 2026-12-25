@@ -19,4 +19,6 @@ pub use directives::{
     Materialization,
 };
 pub use parse::{parse_statements, Dialect, SqlParseError};
-pub use relations::{extract_relations, CteScopes, ExtractedRelation, RelationName};
+pub use relations::{
+    extract_file_reads, extract_relations, CteScopes, ExtractedRelation, RelationName,
+};

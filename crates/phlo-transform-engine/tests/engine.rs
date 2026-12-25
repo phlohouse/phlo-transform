@@ -2066,8 +2066,7 @@ async fn collects_source_states_from_adapter() {
         None,
         Some("default"),
     )
-    .await
-    .expect("collect");
+    .await;
     assert_eq!(provider.source_state(&source).as_deref(), Some("snap-9"));
 }
 
@@ -3700,6 +3699,7 @@ async fn retry_failed_refuses_an_unfinished_run() {
                 reference_hash: None,
             },
             &phlo_transform_engine::StoredPlan {
+                options: Default::default(),
                 plan_id: plan.id.clone(),
                 environment: None,
                 models: Vec::new(),
@@ -7886,6 +7886,7 @@ async fn a_promotion_evaluates_evidence_written_by_another_workspace() {
                 failed_count: 0,
             },
             &StoredPlan {
+                options: Default::default(),
                 plan_id: "plan-a".to_string(),
                 environment: Some("ci/x".to_string()),
                 models: Vec::new(),
@@ -8045,6 +8046,7 @@ async fn a_promotion_records_the_evidence_ids_the_gates_evaluated() {
                 failed_count: 0,
             },
             &StoredPlan {
+                options: Default::default(),
                 plan_id: "plan-a".to_string(),
                 environment: Some("ci/x".to_string()),
                 models: Vec::new(),
@@ -8898,4 +8900,200 @@ async fn full_refresh_replaces_an_incremental_table() {
     // A full refresh recreates the table; it never replaces partitions.
     assert!(adapter.replaced_partitions.lock().unwrap().is_empty());
     assert_eq!(adapter.write_sqls.lock().unwrap().len(), 1);
+}
+
+/// `events` one partition at a time, and `total` that reads it.
+fn events_and_total() -> Compilation {
+    let mut models = vec![model(
+        "assay.total",
+        "select count(*) as n from assay.events",
+    )];
+    models[0].config.materialization = Materialization::Table;
+    models.push(incremental_with(
+        "select 1 as id, DATE '2026-09-10' as d",
+        IncrementalStrategy::Partition {
+            columns: vec!["d".to_string()],
+        },
+    ));
+    compile_models(models)
+}
+
+async fn plan_of(
+    adapter: &Arc<FakeAdapter>,
+    state: &Arc<SqliteStateStore>,
+    compilation: &Compilation,
+    model: &str,
+    options: &PlanOptions,
+) -> Plan {
+    let selection = Selection::of(compilation, &[ModelId::parse(model).unwrap()]);
+    Planner::new(adapter.clone(), Some(state.clone()))
+        .plan(compilation, &selection, Some("dev".to_string()), options)
+        .await
+        .unwrap()
+}
+
+fn actions(plan: &Plan) -> Vec<(&str, PlanAction)> {
+    plan.models
+        .iter()
+        .map(|model| (model.id.as_str(), model.action))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_partition_run_does_not_make_the_other_partitions_current() {
+    use PlanAction::{Build, Skip};
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let compilation = events_and_total();
+    let default = PlanOptions::default();
+    let one_day = partition_options("2026-09-10");
+
+    let plan = plan_of(&adapter, &state, &compilation, "assay.events", &one_day).await;
+    apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+
+    // Asked for, the whole table is built; needed by another model, it stays as it is.
+    let plan = plan_of(&adapter, &state, &compilation, "assay.events", &default).await;
+    assert_eq!(actions(&plan), [("assay.events", Build)]);
+    assert!(!plan.models[0].full_rebuild);
+    let plan = plan_of(&adapter, &state, &compilation, "assay.total", &default).await;
+    assert_eq!(
+        actions(&plan),
+        [("assay.events", Skip), ("assay.total", Build)]
+    );
+
+    // Once whole, one more partition at the same version leaves it whole.
+    run_once(adapter.clone(), state.clone(), &compilation, "dev").await;
+    let plan = plan_of(&adapter, &state, &compilation, "assay.events", &one_day).await;
+    apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+    let plan = plan_of(&adapter, &state, &compilation, "assay.events", &default).await;
+    assert_eq!(actions(&plan), [("assay.events", Skip)]);
+}
+
+#[tokio::test]
+async fn a_model_is_built_when_its_upstream_was_written_after_it() {
+    use PlanAction::{Build, Skip};
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let compilation = events_and_total();
+    run_once(adapter.clone(), state.clone(), &compilation, "dev").await;
+    let default = PlanOptions::default();
+    let plan = plan_of(&adapter, &state, &compilation, "assay.total", &default).await;
+    assert_eq!(
+        actions(&plan),
+        [("assay.events", Skip), ("assay.total", Skip)]
+    );
+
+    for options in [
+        partition_options("2026-09-10"),
+        PlanOptions {
+            full_refresh: true,
+            ..PlanOptions::default()
+        },
+    ] {
+        let plan = plan_of(&adapter, &state, &compilation, "assay.events", &options).await;
+        apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+        let plan = plan_of(&adapter, &state, &compilation, "assay.total", &default).await;
+        assert_eq!(
+            actions(&plan),
+            [("assay.events", Skip), ("assay.total", Build)],
+            "{options:?}"
+        );
+        apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+        let plan = plan_of(&adapter, &state, &compilation, "assay.total", &default).await;
+        assert_eq!(plan.models[1].action, Skip);
+    }
+}
+
+#[tokio::test]
+async fn a_source_without_a_state_is_read_again() {
+    let adapter = Arc::new(FakeAdapter::default());
+    adapter.set_source_state("raw.seen", "snap-1");
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let mut inlined = model("assay.inlined", "select * from raw.unseen");
+    inlined.config.materialization = Materialization::Ephemeral;
+    let project = SemanticProject::in_memory(vec![
+        inlined,
+        model("assay.a", "select * from raw.seen"),
+        model("assay.b", "select * from assay.inlined"),
+        model("assay.c", "select * from read_csv('c.csv')"),
+    ]);
+    let base = compile(&project);
+    let states =
+        collect_source_states(adapter.as_ref(), &base.sources(), &[], None, Some("main")).await;
+    let compilation = compile_with_options(&project, &EmptySchemaProvider, &states);
+    run_once(adapter.clone(), state.clone(), &compilation, "dev").await;
+    let plan = Planner::new(adapter, Some(state))
+        .plan(
+            &compilation,
+            &Selection::all(&compilation),
+            Some("dev".to_string()),
+            &PlanOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        actions(&plan),
+        [
+            ("assay.a", PlanAction::Skip),
+            ("assay.c", PlanAction::Build),
+            ("assay.b", PlanAction::Build)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_new_column_rebuilds_an_incremental_table() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let build = |sql: &str| compile_models(vec![incremental_model(sql, "id")]);
+    run_once(
+        adapter.clone(),
+        state.clone(),
+        &build("select 1 as id"),
+        "dev",
+    )
+    .await;
+    // The engine spells the name in its own way; that is not a new column.
+    adapter.set_columns(vec![ColumnInfo {
+        name: "ID".to_string(),
+        data_type: "integer".to_string(),
+        nullable: true,
+    }]);
+    let default = PlanOptions::default();
+    let same = build("select 2 as id");
+    let plan = plan_of(&adapter, &state, &same, "assay.events", &default).await;
+    assert!(!plan.models[0].full_rebuild, "{:?}", plan.models[0]);
+    let wider = build("select 1 as id, 'x' as name");
+    let plan = plan_of(&adapter, &state, &wider, "assay.events", &default).await;
+    assert!(plan.models[0].full_rebuild, "{:?}", plan.models[0]);
+    assert!(plan.models[0]
+        .reasons
+        .iter()
+        .any(|reason| reason.detail.contains("added name")));
+}
+
+#[tokio::test]
+async fn a_retry_asks_for_what_the_failed_run_asked_for() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let compilation = events_and_total();
+    let one_day = partition_options("2026-09-10");
+    let plan = plan_of(&adapter, &state, &compilation, "assay.events", &one_day).await;
+    adapter.fail_with("assay.events", AdapterError::new("FAKE001", "boom"));
+    let failed = apply_plan(adapter.clone(), state.clone(), &compilation, &plan).await;
+    assert_eq!(failed.status, ExecutionStatus::Failed);
+    adapter.heal("assay.events");
+    adapter.write_sqls.lock().unwrap().clear();
+
+    let options = RunOptions {
+        environment: Some("dev".to_string()),
+        ..Default::default()
+    };
+    let retried = Runner::new(adapter.clone(), Some(state))
+        .retry_failed(&compilation, &failed.run_id, &options)
+        .await
+        .unwrap();
+    assert_eq!(retried.status, ExecutionStatus::Passed);
+    let sqls = adapter.write_sqls.lock().unwrap();
+    assert!(sqls[0].contains("= DATE '2026-09-10'"), "{sqls:?}");
 }

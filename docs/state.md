@@ -53,6 +53,14 @@ enrich compilation this way when a target is configured (or with
 `--catalogue`), so an Iceberg source commit invalidates dependent model
 versions and produces a `source_change` build reason.
 
+A source that has no state to show (a view, or a file that the SQL reads with
+`read_csv(...)`) could have changed, so the models that read it are built on
+every run. A relation that does not answer counts as such a source.
+
+A version says what a model was built from, not when. A model is therefore also
+built when a model that it reads was written after it: by a partition run or a
+full refresh at the same version, or because its table had gone.
+
 ## Cached reuse
 
 `Planner` classifies a model as `cached` when its desired version is not

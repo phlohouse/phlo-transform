@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use phlo_transform_sql::{
-    extract_relations, parse_statements, Dialect, DirectiveIssueKind, Materialization, RelationName,
+    extract_file_reads, extract_relations, parse_statements, Dialect, DirectiveIssueKind,
+    Materialization, RelationName,
 };
 use sqlparser::ast::{Query, Statement};
 
@@ -25,7 +26,7 @@ use crate::schema::{EmptySchemaProvider, SchemaProvider, SeedSchemaProvider};
 use crate::semantic::{Assertion, ModelContract, ModelSchema, Nullability};
 use crate::version::{
     model_version, EmptySourceStateProvider, ModelVersions, SourceStateProvider, VersionDetail,
-    VersionInputs,
+    VersionInputs, UNOBSERVED,
 };
 
 /// Compile a semantic project into models and a dependency graph.
@@ -459,6 +460,10 @@ fn version_inputs(
         })
         .collect();
 
+    // Files that the SQL reads itself have no state to look at.
+    let files = extract_file_reads(&lowered.statements)
+        .into_iter()
+        .map(|call| (call, UNOBSERVED.to_string()));
     let sources = model
         .source_dependencies()
         .map(|source| {
@@ -467,6 +472,7 @@ fn version_inputs(
                 source_states.source_state(source).unwrap_or_default(),
             )
         })
+        .chain(files)
         .collect();
 
     // The version input names the content's slot — schema.table — not the

@@ -81,6 +81,20 @@ pub fn extract_relations(statements: &[Statement]) -> Vec<ExtractedRelation> {
         .collect()
 }
 
+/// The calls such as `read_csv('orders.csv')` or `iceberg_scan(...)` that read
+/// data from outside the catalog, as written. Data that they read can change
+/// without a relation to look at.
+pub fn extract_file_reads(statements: &[Statement]) -> Vec<String> {
+    let mut reads = Vec::new();
+    for statement in statements {
+        let mut visitor = FileReadVisitor { reads: &mut reads };
+        let _ = statement.visit(&mut visitor);
+    }
+    reads.sort();
+    reads.dedup();
+    reads
+}
+
 /// The CTE names a visitor can see, kept while it walks nested queries.
 ///
 /// A CTE body sees the CTEs before it, but not itself unless the clause is
@@ -139,6 +153,37 @@ impl CteScopes {
                     .iter()
                     .any(|cte| cte.eq_ignore_ascii_case(name.last()))
             })
+    }
+}
+
+struct FileReadVisitor<'a> {
+    reads: &'a mut Vec<String>,
+}
+
+impl Visitor for FileReadVisitor<'_> {
+    type Break = ();
+
+    fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<Self::Break> {
+        let (name, args) = match factor {
+            TableFactor::Table {
+                name,
+                args: Some(args),
+                ..
+            } => (name, &args.args),
+            TableFactor::Function { name, args, .. } => (name, args),
+            _ => return ControlFlow::Continue(()),
+        };
+        let function = name.0.last().and_then(|part| part.as_ident());
+        let function = function.map(|ident| ident.value.to_ascii_lowercase());
+        if function.is_some_and(|function| {
+            function.starts_with("read_")
+                || function.ends_with("_scan")
+                || function.ends_with("_query")
+        }) {
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            self.reads.push(format!("{name}({})", args.join(", ")));
+        }
+        ControlFlow::Continue(())
     }
 }
 
@@ -291,6 +336,20 @@ mod tests {
         assert_eq!(
             relations("select * from unnest(array[1, 2, 3])"),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn finds_calls_that_read_files() {
+        let statements = parse_statements(
+            "with a as (select * from read_csv('a.csv', header = true)) \
+             select * from a join range(3) on true join iceberg_scan('b') on true",
+            Dialect::Generic,
+        )
+        .expect("valid sql");
+        assert_eq!(
+            extract_file_reads(&statements),
+            ["iceberg_scan('b')", "read_csv('a.csv', header = true)"]
         );
     }
 }

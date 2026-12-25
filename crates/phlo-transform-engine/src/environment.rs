@@ -586,8 +586,6 @@ pub async fn enrich_sources(
         );
         provider.insert(&source.logical_name(), schema);
     }
-    // A source whose state cannot be observed must not discard the schema
-    // enrichment already gathered for the others.
     let source_states = collect_source_states(
         adapter,
         &sources,
@@ -595,8 +593,7 @@ pub async fn enrich_sources(
         default_catalog,
         default_schema,
     )
-    .await
-    .unwrap_or_default();
+    .await;
     compile_with_options(project, &provider, &source_states)
 }
 

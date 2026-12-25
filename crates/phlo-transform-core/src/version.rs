@@ -43,7 +43,28 @@ pub struct ModelVersion {
     pub target_hash: String,
 }
 
+/// Ends the hash of a materialisation that holds only some partitions of a version.
+const PARTIAL: &str = "+partitions";
+
 impl ModelVersion {
+    /// This version as built one partition at a time: a record of it says
+    /// nothing about the partitions that were not built.
+    pub fn partial(mut self) -> Self {
+        if !self.is_partial() {
+            self.hash.push_str(PARTIAL);
+        }
+        self
+    }
+
+    pub fn is_partial(&self) -> bool {
+        self.hash.ends_with(PARTIAL)
+    }
+
+    /// The hash of the version, whether all of it was built or not.
+    pub fn content_hash(&self) -> &str {
+        self.hash.strip_suffix(PARTIAL).unwrap_or(&self.hash)
+    }
+
     /// The short display form used in plans and inspect output.
     pub fn short(&self) -> &str {
         self.hash.get(..7).unwrap_or(&self.hash)
@@ -76,7 +97,8 @@ pub struct VersionInputs {
 pub struct VersionDetail {
     /// `dependency logical name -> dependency version hash`.
     pub dependencies: std::collections::BTreeMap<String, String>,
-    /// `source logical name -> observed source state` (`""` when unobserved).
+    /// `source logical name -> observed source state`: [`UNOBSERVED`] when the source has
+    /// none to show, `""` when it was not looked at.
     pub sources: std::collections::BTreeMap<String, String>,
 }
 
@@ -133,6 +155,10 @@ pub fn model_version(inputs: &VersionInputs) -> ModelVersion {
         target_hash,
     }
 }
+
+/// The state of a source that was looked at and has none to show. Unlike a
+/// state that nobody asked for, it means that the source can have changed.
+pub const UNOBSERVED: &str = "unobserved";
 
 /// Supplies source state for versioning external relations.
 pub trait SourceStateProvider: Send + Sync {

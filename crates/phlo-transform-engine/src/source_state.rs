@@ -4,12 +4,13 @@
 //! is the latest snapshot id) and lowered into a `SourceStateProvider` before
 //! compilation, so source changes invalidate dependent model versions.
 
-use phlo_transform_core::{CompiledSeed, Relation, SourceId, StaticSourceStateProvider};
+use phlo_transform_core::{
+    CompiledSeed, Relation, SourceId, StaticSourceStateProvider, UNOBSERVED,
+};
 
 pub use phlo_transform_core::resolve::relation_for_source;
 
 use crate::adapter::Adapter;
-use crate::error::EngineError;
 
 /// The schema an adapter targets when a project configures no default.
 /// DuckDB defaults to `main`; other adapters fall back to `default`.
@@ -61,7 +62,7 @@ pub async fn collect_source_states(
     seeds: &[CompiledSeed],
     default_catalog: Option<&str>,
     default_schema: Option<&str>,
-) -> Result<StaticSourceStateProvider, EngineError> {
+) -> StaticSourceStateProvider {
     let mut provider = StaticSourceStateProvider::new();
     for source in sources {
         let relation = relation_for_source(source, default_catalog, default_schema);
@@ -75,13 +76,12 @@ pub async fn collect_source_states(
             provider.insert(&source.logical_name(), format!("csv:{}", seed.content_hash));
             continue;
         }
-        match adapter.source_state(&relation).await {
-            Ok(Some(state)) => {
-                provider.insert(&source.logical_name(), state);
-            }
-            Ok(None) => {}
-            Err(error) => return Err(EngineError::Adapter(error)),
-        }
+        // A source that does not answer must not hide the states of the others.
+        let state = adapter.source_state(&relation).await.ok().flatten();
+        provider.insert(
+            &source.logical_name(),
+            state.unwrap_or_else(|| UNOBSERVED.to_string()),
+        );
     }
-    Ok(provider)
+    provider
 }
