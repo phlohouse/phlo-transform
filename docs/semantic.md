@@ -110,7 +110,8 @@ nullable = false
 The key is the model's full name in quotes (`"assay.results"`), or the same with
 underscores for the dots (`assay_results`). A key that names no model is an
 error, so a contract is never ignored in silence.
-Two sections for one model are an error too.
+Two sections for one model are an error too, and so are a misspelt setting and a
+type that a contract cannot check, such as `uuid`: leave the type out for those.
 Contracts validate the inferred output schema: missing columns, type
 mismatches and `nullable = false` violations. Violations are errors when
 `enforced = true`, warnings otherwise. A contract whose input schema is unknown

@@ -704,3 +704,60 @@ fn ephemeral_models_inline_into_dependents() {
     assert!(!test.sql.contains("main.order_filters"), "{}", test.sql);
     assert!(test.sql.contains("\"order_id\" is null"), "{}", test.sql);
 }
+
+fn compile_files(files: &[(&str, &str)]) -> phlo_transform_core::Compilation {
+    let workspace = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = workspace.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    compile(&load_project(workspace.path()).expect("workspace should load"))
+}
+
+#[test]
+fn a_model_setting_that_means_nothing_is_an_error() {
+    for (settings, problem) in [
+        ("columns.id]\ntype = \"bigintt\"", "the type `bigintt`"),
+        (
+            "incremental]\nstrategy = \"keyed\"",
+            "`strategy = \"keyed\"`",
+        ),
+        ("incremental]\nstrategy = \"key\"", "needs `key`"),
+        ("incremental]\nkey = \"id\"", "`strategy = \"\"`"),
+        (
+            "incremental]\nstrategy = \"append\"\noverlap = \"2h\"",
+            "only for the `time-window`",
+        ),
+        (
+            "incremental]\nstrategy = \"time-window\"\ncolumn = \"id\"\noverlap = \"2 weeks\"",
+            "`overlap = \"2 weeks\"`",
+        ),
+    ] {
+        let toml = format!("[model.\"gold.m\".{settings}\n");
+        let compilation = compile_files(&[
+            ("transforms/gold/m.sql", "select 1 as id\n"),
+            ("phlo.toml", &toml),
+        ]);
+        assert_eq!(codes(&compilation), vec!["CONFIG001"], "{toml}");
+        let message = &compilation.diagnostics[0].message;
+        assert!(message.contains(problem), "{message}");
+        assert!(!compilation.is_ok());
+    }
+}
+
+#[test]
+fn an_unknown_section_is_a_warning() {
+    let compilation = compile_files(&[
+        ("transforms/gold/m.sql", "select 1 as id\n"),
+        (
+            "phlo.toml",
+            "[modle.\"gold.m\".contract]\nenforced = true\n",
+        ),
+    ]);
+    assert!(compilation.is_ok());
+    assert_eq!(
+        compilation.diagnostics[0].message,
+        "nothing reads the section `modle`"
+    );
+}
