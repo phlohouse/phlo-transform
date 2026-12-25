@@ -81,46 +81,83 @@ pub fn extract_relations(statements: &[Statement]) -> Vec<ExtractedRelation> {
         .collect()
 }
 
-#[derive(Default)]
-struct RelationVisitor {
-    /// Stack of CTE-name scopes, one entry per enclosing query.
-    cte_scopes: Vec<Vec<String>>,
-    relations: Vec<RelationName>,
+/// The CTE names a visitor can see, kept while it walks nested queries.
+///
+/// A CTE body sees the CTEs before it, but not itself unless the clause is
+/// `WITH RECURSIVE`: `with orders as (select * from orders)` reads the
+/// relation `orders`.
+#[derive(Debug, Default)]
+pub struct CteScopes {
+    scopes: Vec<CteScope>,
 }
 
-impl RelationVisitor {
-    fn is_cte(&self, name: &RelationName) -> bool {
-        if !name.is_simple() {
-            return false;
+#[derive(Debug, Default)]
+struct CteScope {
+    names: Vec<String>,
+    recursive: bool,
+    /// How many CTE bodies the walk has entered. A query's CTE bodies are its
+    /// first child queries, in order.
+    entered: usize,
+    /// How many of `names` can be seen from where the walk is.
+    visible: usize,
+}
+
+impl CteScopes {
+    /// Call when the walk enters `query`.
+    pub fn enter(&mut self, query: &Query) {
+        if let Some(parent) = self.scopes.last_mut() {
+            if parent.entered < parent.names.len() {
+                parent.visible = parent.entered + usize::from(parent.recursive);
+                parent.entered += 1;
+            }
         }
-        let needle = name.last();
-        self.cte_scopes
-            .iter()
-            .rev()
-            .any(|scope| scope.iter().any(|candidate| candidate == needle))
+        let mut scope = CteScope::default();
+        if let Some(with) = &query.with {
+            scope.recursive = with.recursive;
+            scope.names = with
+                .cte_tables
+                .iter()
+                .map(|cte| cte.alias.name.value.clone())
+                .collect();
+        }
+        self.scopes.push(scope);
     }
+
+    /// Call when the walk leaves a query.
+    pub fn leave(&mut self) {
+        self.scopes.pop();
+        if let Some(parent) = self.scopes.last_mut() {
+            parent.visible = parent.entered;
+        }
+    }
+
+    /// Whether `name` is a CTE where the walk is, rather than a relation.
+    pub fn contains(&self, name: &RelationName) -> bool {
+        name.is_simple()
+            && self.scopes.iter().any(|scope| {
+                scope.names[..scope.visible]
+                    .iter()
+                    .any(|cte| cte.eq_ignore_ascii_case(name.last()))
+            })
+    }
+}
+
+#[derive(Default)]
+struct RelationVisitor {
+    ctes: CteScopes,
+    relations: Vec<RelationName>,
 }
 
 impl Visitor for RelationVisitor {
     type Break = ();
 
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<Self::Break> {
-        let names = query
-            .with
-            .as_ref()
-            .map(|with| {
-                with.cte_tables
-                    .iter()
-                    .map(|cte| cte.alias.name.value.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.cte_scopes.push(names);
+        self.ctes.enter(query);
         ControlFlow::Continue(())
     }
 
     fn post_visit_query(&mut self, _query: &Query) -> ControlFlow<Self::Break> {
-        self.cte_scopes.pop();
+        self.ctes.leave();
         ControlFlow::Continue(())
     }
 
@@ -145,7 +182,7 @@ impl RelationVisitor {
         let Some(relation) = RelationName::new(parts) else {
             return;
         };
-        if self.is_cte(&relation) {
+        if self.ctes.contains(&relation) {
             return;
         }
         self.relations.push(relation);
@@ -189,6 +226,34 @@ mod tests {
                  select * from raw"
             ),
             vec!["external.raw_results"]
+        );
+    }
+
+    #[test]
+    fn a_cte_body_reads_the_relation_it_is_named_after() {
+        assert_eq!(
+            relations("with orders as (select * from orders) select * from orders"),
+            vec!["orders"]
+        );
+        // A later CTE is not visible yet; an earlier one is.
+        assert_eq!(
+            relations("with a as (select * from b), b as (select * from a) select * from b"),
+            vec!["b"]
+        );
+        assert_eq!(
+            relations(
+                "with recursive n as (select 1 as i union all select i + 1 from n) \
+                 select * from n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn cte_names_ignore_case() {
+        assert_eq!(
+            relations("with Recent as (select * from raw.orders) select * from recent"),
+            vec!["raw.orders"]
         );
     }
 
