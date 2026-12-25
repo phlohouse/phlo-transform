@@ -37,7 +37,10 @@ The analyzer handles:
 - qualified and unqualified columns;
 - table aliases and `USING` joins (using columns exposed once);
 - `SELECT *` and `alias.*` expansion from known input schemas;
-- CTEs and derived subqueries;
+- CTEs and derived subqueries, with their column lists (`t(id, name)`),
+  and correlated and lateral subqueries;
+- the query's own output names in later expressions;
+- `* EXCLUDE`, `* EXCEPT`, `* REPLACE` and `* RENAME`;
 - set operations (positional merge, column-count validation);
 - predicates, `GROUP BY` and `HAVING` (validated for unknown columns).
 

@@ -125,9 +125,9 @@ impl DataType {
             SmallInt => 2,
             Integer => 3,
             BigInt => 4,
-            Real => 5,
-            Double => 6,
-            Decimal => 7,
+            Decimal => 5,
+            Real => 6,
+            Double => 7,
             _ => 0,
         };
         if left.is_numeric() && right.is_numeric() {
