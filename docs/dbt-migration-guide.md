@@ -289,7 +289,6 @@ production path (branches, Write-Audit-Publish, promotion, data diffs — see
 | `error: refusing to overwrite N existing file(s)` | pass `--overwrite`, or use a fresh `--out` |
 | `error: '.' does not look like a dbt project` | run with `-r` pointing at the directory containing `dbt_project.yml` |
 | `plan` shows `UNKNOWN` / "blocked by compilation errors" | fix the files `check` reports; nothing executes while blocked |
-| `plan` keeps showing `SKIP` after source data changed | on DuckDB, source state is a schema + row-count fingerprint; in-place updates that keep the row count are invisible — `apply`/`run` the model directly or touch the schema |
 | `inspect` shows `status: changed` right after a run | offline compilation can infer different types than the catalogue-enriched run; pass `--adapter`/`--duckdb-path` for accurate state |
 | incremental model rebuilt fully | strategy/key changed or first bootstrap — `plan` prints `full rebuild required` with the reason |
 

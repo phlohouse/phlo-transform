@@ -77,19 +77,16 @@ impl DataType {
             "integer" | "int" => DataType::Integer,
             "bigint" => DataType::BigInt,
             "real" => DataType::Real,
-            "double" => DataType::Double,
+            "double" | "double precision" => DataType::Double,
             "decimal" | "numeric" => DataType::Decimal,
-            "varchar" | "char" => DataType::Varchar,
+            "varchar" | "char" | "text" | "string" => DataType::Varchar,
             "varbinary" => DataType::Varbinary,
             "date" => DataType::Date,
             "time" => DataType::Time,
-            "timestamp" => {
-                if lower.contains("with time zone") {
-                    DataType::TimestampTz
-                } else {
-                    DataType::Timestamp
-                }
-            }
+            // The precision, if any, stands before the time zone.
+            "timestamp" if lower.contains("with time zone") => DataType::TimestampTz,
+            "timestamp" | "timestamp without time zone" => DataType::Timestamp,
+            "timestamptz" | "timestamp with time zone" => DataType::TimestampTz,
             _ => DataType::Unknown,
         }
     }
@@ -111,6 +108,29 @@ impl DataType {
         )
     }
 
+    /// Whether a column of this type keeps a contract that asks for `expected`.
+    /// What either side does not say, such as what is in an `array`, is no conflict.
+    pub fn fits(&self, expected: &DataType) -> bool {
+        use DataType::*;
+        match (self, expected) {
+            (Unknown, _) | (_, Unknown) => true,
+            (Array(inner), Array(asked)) => inner.fits(asked),
+            (Map(key, value), Map(asked_key, asked_value)) => {
+                key.fits(asked_key) && value.fits(asked_value)
+            }
+            (Row(fields), Row(asked)) => {
+                fields.is_empty()
+                    || asked.is_empty()
+                    || fields.len() == asked.len()
+                        && fields
+                            .iter()
+                            .zip(asked)
+                            .all(|(field, asked)| field.fits(asked))
+            }
+            _ => self == expected,
+        }
+    }
+
     /// Widest of two numeric types, or `Unknown` if not comparable.
     pub fn widen(left: &DataType, right: &DataType) -> DataType {
         use DataType::*;
@@ -125,9 +145,9 @@ impl DataType {
             SmallInt => 2,
             Integer => 3,
             BigInt => 4,
-            Real => 5,
-            Double => 6,
-            Decimal => 7,
+            Decimal => 5,
+            Real => 6,
+            Double => 7,
             _ => 0,
         };
         if left.is_numeric() && right.is_numeric() {
@@ -372,7 +392,9 @@ impl ModelSchema {
     }
 
     pub fn column(&self, name: &str) -> Option<&OutputColumn> {
-        self.columns.iter().find(|column| column.name == name)
+        self.columns
+            .iter()
+            .find(|column| column.name.eq_ignore_ascii_case(name))
     }
 }
 

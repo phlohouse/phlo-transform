@@ -30,7 +30,7 @@ fn write(root: &Path, path: &str, content: &str) {
 /// A two-model workspace: `assay.raw` reads a source, `assay.results`
 /// reads `assay.raw`.
 fn workspace(root: &Path) {
-    write(root, "phlo.toml", "[transform]\nroots = [\"transforms\"]\n");
+    write(root, "phlo.toml", "[transform]\n");
     write(
         root,
         "transforms/assay/raw.sql",
@@ -339,7 +339,7 @@ fn phlo_toml_model_section_scopes_the_change() {
     write(
         &root,
         "phlo.toml",
-        "[transform]\nroots = [\"transforms\"]\n\n[model.assay_raw]\nmaterialization = \"table\"\n",
+        "[transform]\n\n[model.assay_raw.contract]\nenforced = true\n",
     );
     let changes = changes(&root, "main");
     // `model.assay_raw` applies to assay_raw and assay.raw — only raw moves.
@@ -352,7 +352,7 @@ fn phlo_toml_defaults_change_marks_everything() {
     write(
         &root,
         "phlo.toml",
-        "[transform]\nroots = [\"transforms\"]\ndefault_materialization = \"table\"\n",
+        "[transform]\ndefault_materialization = \"table\"\n",
     );
     let changes = changes(&root, "main");
     assert_eq!(model_names(&changes), ["assay.raw", "assay.results"]);
@@ -373,20 +373,12 @@ fn a_contract_file_scopes_the_change_to_its_model() {
 
     // Moved to another file: the same settings.
     std::fs::remove_file(root.join("contracts/raw.toml")).expect("remove");
-    write(
-        &root,
-        "phlo.toml",
-        &format!("[transform]\nroots = [\"transforms\"]\n\n{contract}"),
-    );
+    write(&root, "phlo.toml", &format!("[transform]\n\n{contract}"));
     let moved = changes(&root, "main");
     assert!(model_names(&moved).is_empty(), "{:?}", moved.models);
 
     // Gone altogether.
-    write(
-        &root,
-        "phlo.toml",
-        "[transform]\nroots = [\"transforms\"]\n",
-    );
+    write(&root, "phlo.toml", "[transform]\n");
     let removed = changes(&root, "main");
     assert_eq!(model_names(&removed), ["assay.raw"]);
     assert_eq!(removed.models[0].causes[0].path, "contracts/raw.toml");
@@ -398,7 +390,7 @@ fn an_included_file_counts_as_phlo_toml() {
     write(
         &root,
         "phlo.toml",
-        "include = [\"config/*.toml\"]\n[transform]\nroots = [\"transforms\"]\n",
+        "include = [\"config/*.toml\"]\n[transform]\n",
     );
     write(&root, "config/defaults.toml", "[dependencies]\n");
     git(&root, &["add", "-A"]);

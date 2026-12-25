@@ -62,7 +62,7 @@ pub fn classify_schema_change(
     for column in current {
         let Some(desired) = desired
             .iter()
-            .find(|candidate| candidate.name == column.name)
+            .find(|candidate| candidate.name.eq_ignore_ascii_case(&column.name))
         else {
             // A removed column is not safe to evolve incrementally.
             raise(SchemaChangeSafety::FullRebuildRequired);
@@ -91,7 +91,10 @@ pub fn classify_schema_change(
     }
 
     for column in desired {
-        if current.iter().any(|existing| existing.name == column.name) {
+        if current
+            .iter()
+            .any(|existing| existing.name.eq_ignore_ascii_case(&column.name))
+        {
             continue;
         }
         if column.nullability == Nullability::NotNull {
@@ -170,7 +173,7 @@ impl SchemaProvider for SeedSchemaProvider<'_> {
                 .map(|column| SchemaColumn {
                     name: column.clone(),
                     data_type: DataType::Varchar,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                 })
                 .collect(),
         ))

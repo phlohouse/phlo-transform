@@ -5514,7 +5514,7 @@ mod tests {
         git(&["init", "-q", "-b", "main"]);
         git(&["config", "user.email", "test@phlo.dev"]);
         git(&["config", "user.name", "Phlo Test"]);
-        std::fs::write(root.join("phlo.toml"), "[transform]\nroots = []\n").expect("toml");
+        std::fs::write(root.join("phlo.toml"), "[transform]\n").expect("toml");
         git(&["add", "-A"]);
         git(&["commit", "-qm", "init"]);
         let head = git(&["rev-parse", "HEAD"]);
@@ -5594,7 +5594,7 @@ mod tests {
         git(&["init", "-q", "-b", "main"]);
         git(&["config", "user.email", "test@phlo.dev"]);
         git(&["config", "user.name", "Phlo Test"]);
-        std::fs::write(root.join("phlo.toml"), "[transform]\nroots = []\n").expect("toml");
+        std::fs::write(root.join("phlo.toml"), "[transform]\n").expect("toml");
         git(&["add", "-A"]);
         git(&["commit", "-qm", "init"]);
         let head = git(&["rev-parse", "HEAD"]);

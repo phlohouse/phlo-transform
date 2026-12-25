@@ -9,12 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use phlo_transform_sql::{parse_directives, IncrementalStrategy, Materialization};
+use phlo_transform_sql::{is_sql_type, parse_directives, IncrementalStrategy, Materialization};
 use walkdir::{DirEntry, WalkDir};
 
 use crate::config::{
-    read_phlo_config, read_root_config, FolderConfig, ModelContractConfig, PhloConfig,
-    TransformRootConfig,
+    read_phlo_config, read_root_config, FolderConfig, IncrementalModelConfig, ModelContractConfig,
+    PhloConfig, TransformRootConfig,
 };
 use crate::diagnostics::{codes, Diagnostic};
 use crate::identity::{IdentityError, ModelId, Namespace};
@@ -113,6 +113,16 @@ pub fn load_project(workspace_root: &Path) -> Result<SemanticProject, Vec<Diagno
             kind: info.kind,
         })
         .collect();
+
+    for (section, file) in config.unknown_sections() {
+        diagnostics.push(
+            Diagnostic::warning(
+                codes::CONFIG_INVALID,
+                format!("nothing reads the section `{section}`"),
+            )
+            .with_path(file),
+        );
+    }
 
     let defaults = workspace_defaults(&config, &mut diagnostics);
 
@@ -217,9 +227,20 @@ fn apply_model_sections(
             [index] => {
                 set_by.insert(*index, key);
                 let model = &mut models[*index];
-                model.contract = contract_from_section(section);
-                apply_incremental_config(&mut model.config, section);
+                let mut problems = Vec::new();
+                model.contract = contract_from_section(section, &mut problems);
+                if let Err(problem) = apply_incremental_config(&mut model.config, section) {
+                    problems.push(Diagnostic::error(codes::CONFIG_INVALID, problem));
+                }
                 apply_diff_config(&mut model.config, section);
+                diagnostics.extend(problems.into_iter().map(|mut problem| {
+                    problem.message = format!(
+                        "`[model.\"{}\"]`: {}",
+                        model.id.logical_name(),
+                        problem.message
+                    );
+                    problem.with_path(config.file_of(&["model", key]))
+                }));
                 continue;
             }
             [] => format!("`[model.{key}]` names no model in this workspace"),
@@ -233,7 +254,10 @@ fn apply_model_sections(
     }
 }
 
-fn contract_from_section(section: &ModelContractConfig) -> Option<ModelContract> {
+fn contract_from_section(
+    section: &ModelContractConfig,
+    problems: &mut Vec<Diagnostic>,
+) -> Option<ModelContract> {
     if !section.contract.enforced && section.columns.is_empty() && section.renames.is_empty() {
         return None;
     }
@@ -246,7 +270,21 @@ fn contract_from_section(section: &ModelContractConfig) -> Option<ModelContract>
                 name: name.clone(),
                 data_type: column.data_type.as_deref().and_then(|text| {
                     let data_type = DataType::parse_trino(text);
-                    data_type.is_known().then_some(data_type)
+                    if !data_type.is_known() {
+                        // A type of one engine is no mistake; it is only not compared.
+                        problems.push(match is_sql_type(text) {
+                            true => Diagnostic::warning(
+                                codes::CONFIG_INVALID,
+                                format!("the type `{text}` of column `{name}` is not checked"),
+                            ),
+                            false => Diagnostic::error(
+                                codes::CONFIG_INVALID,
+                                format!("column `{name}` has the unknown type `{text}`"),
+                            ),
+                        });
+                        return None;
+                    }
+                    Some(data_type)
                 }),
                 nullable: column.nullable,
             })
@@ -256,28 +294,31 @@ fn contract_from_section(section: &ModelContractConfig) -> Option<ModelContract>
 }
 
 /// Apply `[model.<name>.incremental]` to a model's effective config.
-fn apply_incremental_config(config: &mut ModelConfig, section: &ModelContractConfig) {
+fn apply_incremental_config(
+    config: &mut ModelConfig,
+    section: &ModelContractConfig,
+) -> Result<(), String> {
     let incremental = &section.incremental;
-    if config.incremental.is_none() {
-        if let Some(strategy) = incremental
-            .strategy
-            .as_deref()
-            .and_then(|strategy| build_incremental(strategy, incremental))
-        {
-            config.materialization = Materialization::Incremental;
-            config.incremental = Some(strategy);
-        }
+    if *incremental == IncrementalModelConfig::default() {
+        return Ok(());
     }
-    if let Some(IncrementalStrategy::TimeWindow {
-        overlap_seconds, ..
-    }) = &mut config.incremental
-    {
-        if overlap_seconds.is_none() {
-            *overlap_seconds = incremental
-                .overlap
-                .as_deref()
-                .and_then(parse_overlap_seconds);
+    if config.incremental.is_none() {
+        config.incremental = Some(build_incremental(incremental)?);
+        config.materialization = Materialization::Incremental;
+    }
+    let Some(overlap) = incremental.overlap.as_deref() else {
+        return Ok(());
+    };
+    let seconds = parse_overlap_seconds(overlap)
+        .ok_or_else(|| format!("`overlap = \"{overlap}\"` is not a time such as `30m` or `2h`"))?;
+    match &mut config.incremental {
+        Some(IncrementalStrategy::TimeWindow {
+            overlap_seconds, ..
+        }) => {
+            *overlap_seconds = Some(seconds);
+            Ok(())
         }
+        _ => Err("`overlap` is only for the `time-window` strategy".to_string()),
     }
 }
 
@@ -318,43 +359,40 @@ fn apply_diff_config(config: &mut ModelConfig, section: &ModelContractConfig) {
     });
 }
 
-fn build_incremental(
-    strategy: &str,
-    config: &crate::config::IncrementalModelConfig,
-) -> Option<IncrementalStrategy> {
-    let columns = |value: &Option<String>| -> Vec<String> {
-        value
+fn build_incremental(config: &IncrementalModelConfig) -> Result<IncrementalStrategy, String> {
+    let columns = |name: &str, value: &Option<String>| -> Result<Vec<String>, String> {
+        let columns: Vec<String> = value
             .as_deref()
-            .map(|value| {
-                value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|part| !part.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
             .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect();
+        match columns.is_empty() {
+            true => Err(format!("this incremental strategy needs `{name}`")),
+            false => Ok(columns),
+        }
     };
-    match strategy.trim().to_ascii_lowercase().as_str() {
-        "append" => Some(IncrementalStrategy::Append),
-        "key" => {
-            let columns = columns(&config.key);
-            (!columns.is_empty()).then_some(IncrementalStrategy::Key { columns })
-        }
-        "partition" => {
-            let columns = columns(&config.partition);
-            (!columns.is_empty()).then_some(IncrementalStrategy::Partition { columns })
-        }
-        "time-window" | "window" => {
-            config
-                .column
-                .as_ref()
-                .map(|column| IncrementalStrategy::TimeWindow {
-                    column: column.clone(),
-                    overlap_seconds: None,
-                })
-        }
-        _ => None,
+    let strategy = config.strategy.as_deref().unwrap_or_default().trim();
+    match strategy.to_ascii_lowercase().as_str() {
+        "append" => Ok(IncrementalStrategy::Append),
+        "key" => Ok(IncrementalStrategy::Key {
+            columns: columns("key", &config.key)?,
+        }),
+        "partition" => Ok(IncrementalStrategy::Partition {
+            columns: columns("partition", &config.partition)?,
+        }),
+        "time-window" | "window" => match columns("column", &config.column)?.as_slice() {
+            [column] => Ok(IncrementalStrategy::TimeWindow {
+                column: column.clone(),
+                overlap_seconds: None,
+            }),
+            _ => Err("the time window has one `column`".to_string()),
+        },
+        _ => Err(format!(
+            "incremental `strategy = \"{strategy}\"` is not one of `append`, `key`, `partition` and `time-window`"
+        )),
     }
 }
 
@@ -980,18 +1018,15 @@ fn effective_config(
     let folder = folder_config_for(&identity.root_config, &identity.root_relative);
 
     let mut materialization = defaults.materialization;
-    if let Some(value) = identity.root_config.materialized.as_deref() {
-        if let Some(parsed) = Materialization::parse(value) {
-            materialization = parsed;
-        }
-    }
-    if let Some(value) = folder.and_then(|folder| folder.materialized.as_deref()) {
-        if let Some(parsed) = Materialization::parse(value) {
-            materialization = parsed;
-        }
-    }
-    if let Some(parsed) = directives.materialization {
-        materialization = parsed;
+    for configured in [
+        identity.root_config.materialized,
+        folder.and_then(|folder| folder.materialized),
+        directives.materialization,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        materialization = configured;
     }
 
     let mut tags = identity.root_config.tags.clone();

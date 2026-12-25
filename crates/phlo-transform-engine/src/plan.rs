@@ -19,13 +19,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use phlo_transform_core::graph::Dependency;
 use phlo_transform_core::{
     classify_schema_change, Compilation, CompiledModel, DataType, Diagnostic, GitChanges,
     IncrementalStrategy, Materialization, ModelId, Nullability, Relation, SchemaChangeSafety,
-    SchemaColumn, SelectedModel, Selection, SourceId,
+    SchemaColumn, SelectedModel, Selection, SourceId, UNOBSERVED,
 };
 
 use crate::adapter::Adapter;
@@ -34,7 +34,7 @@ use crate::source_state::{
     adapter_default_schema, relation_for_source, seed_for_relation, seed_relation,
 };
 use crate::state::{MaterializedRecord, SeedRecord, StateStore};
-use crate::util::{now_rfc3339, sha256_hex};
+use crate::util::{cmp_rfc3339, now_rfc3339, sha256_hex};
 
 /// What the planner intends to do to a model's physical relation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -214,7 +214,7 @@ pub enum Membership {
 }
 
 /// Options that shape a plan beyond the selection itself.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanOptions {
     /// Rebuild every planned model regardless of recorded state.
     pub force: bool,
@@ -406,6 +406,10 @@ pub struct Plan {
     pub compiler_semantics_version: String,
     /// True when compilation errors block execution.
     pub blocked: bool,
+    /// What was asked for beyond the selection, so that a resumed or retried
+    /// run asks for the same.
+    #[serde(skip)]
+    pub options: PlanOptions,
     /// The selection that produced this plan.
     pub selection: PlanSelection,
     /// The Git-derived change set, when the plan was built with `--since`.
@@ -853,6 +857,18 @@ impl Planner {
                 };
                 let decision = self.decide(model, &evidence, environment.as_deref(), options)?;
                 let requested = membership != Membership::Dependency;
+                let decision = match unsettled_inputs(
+                    compilation,
+                    model,
+                    &decision,
+                    &evidence,
+                    requested,
+                    &will_build,
+                    &materialized,
+                ) {
+                    Some(reason) => Decision::build(vec![reason]),
+                    None => decision,
+                };
                 if requested && (options.full_refresh || options.partition.is_some()) {
                     // A full refresh or partition run rebuilds what was asked
                     // for whatever the recorded state says; dependencies
@@ -919,15 +935,15 @@ impl Planner {
             // Name the upstreams that will rebuild in this same plan so the
             // propagation is legible without cross-referencing rows.
             if action == PlanAction::Build {
-                for dependency in model.model_dependencies() {
-                    if will_build.contains(dependency) {
+                for dependency in relations_read(compilation, model) {
+                    if will_build.contains(&dependency.id) {
                         reasons.push(PlanReason::about(
                             ReasonKind::UpstreamRebuild,
                             format!(
                                 "upstream {} will rebuild in this plan",
-                                dependency.logical_name()
+                                dependency.id.logical_name()
                             ),
-                            dependency.logical_name(),
+                            dependency.id.logical_name(),
                         ));
                     }
                 }
@@ -1055,7 +1071,21 @@ impl Planner {
                         nullability: column.nullability,
                     })
                     .collect();
-                let safety = classify_schema_change(&desired_schema, &current_schema);
+                let mut safety = classify_schema_change(&desired_schema, &current_schema);
+                // An incremental operation writes into the table as it is,
+                // which has no place for a column that is new.
+                let added = desired_schema.iter().any(|column| {
+                    !current_schema
+                        .iter()
+                        .any(|have| have.name.eq_ignore_ascii_case(&column.name))
+                });
+                if added
+                    && !current_schema.is_empty()
+                    && model.config.materialization == Materialization::Incremental
+                    && safety != SchemaChangeSafety::Error
+                {
+                    safety = SchemaChangeSafety::FullRebuildRequired;
+                }
                 if safety != SchemaChangeSafety::Safe {
                     models[*index].reasons.push(PlanReason::simple(
                         ReasonKind::SchemaChange,
@@ -1150,6 +1180,7 @@ impl Planner {
             adapter: self.adapter.name().to_string(),
             compiler_semantics_version: phlo_transform_core::COMPILER_SEMANTICS_VERSION.to_string(),
             blocked,
+            options: options.clone(),
             selection: plan_selection,
             git: None,
             warnings,
@@ -1420,7 +1451,7 @@ impl Planner {
                 }
             }
 
-            if current.version.hash == desired.hash {
+            if current.version.content_hash() == desired.hash {
                 return Ok(Decision {
                     action: PlanAction::Skip,
                     reasons: vec![PlanReason::simple(
@@ -1430,7 +1461,7 @@ impl Planner {
                     reuse: None,
                 });
             }
-        } else if current.version.hash == desired.hash {
+        } else if current.version.content_hash() == desired.hash {
             // Same version, different target — a catalog binding move is
             // the only retarget a version-equal record can show. The
             // recorded output is adoptable iff this target verifiably holds
@@ -1691,14 +1722,14 @@ fn schema_change_detail(
     current: &[SchemaColumn],
     safety: SchemaChangeSafety,
 ) -> String {
-    let current_names: BTreeMap<&str, &SchemaColumn> = current
-        .iter()
-        .map(|column| (column.name.as_str(), column))
-        .collect();
-    let desired_names: BTreeSet<&str> = desired.iter().map(|column| column.name.as_str()).collect();
+    let find = |columns: &'_ [SchemaColumn], name: &str| {
+        columns
+            .iter()
+            .position(|column| column.name.eq_ignore_ascii_case(name))
+    };
     let mut pieces: Vec<String> = Vec::new();
     for column in desired {
-        match current_names.get(column.name.as_str()) {
+        match find(current, &column.name).map(|index| &current[index]) {
             None => pieces.push(format!("added {}", column.name)),
             Some(was) if was.data_type != column.data_type => pieces.push(format!(
                 "{}: {:?} → {:?}",
@@ -1708,7 +1739,7 @@ fn schema_change_detail(
         }
     }
     for column in current {
-        if !desired_names.contains(column.name.as_str()) {
+        if find(desired, &column.name).is_none() {
             pieces.push(format!("removed {}", column.name));
         }
     }
@@ -1754,6 +1785,104 @@ fn dependency_closure_excluding(
         }
     }
     included
+}
+
+/// The model with the ephemeral models that are part of its SQL.
+fn inlined<'a>(compilation: &'a Compilation, model: &'a CompiledModel) -> Vec<&'a CompiledModel> {
+    let mut parts = vec![model];
+    let mut next = 0;
+    while let Some(part) = parts.get(next).copied() {
+        for dependency in part
+            .model_dependencies()
+            .filter_map(|id| compilation.model(id))
+        {
+            if dependency.config.materialization == Materialization::Ephemeral
+                && !parts.iter().any(|known| known.id == dependency.id)
+            {
+                parts.push(dependency);
+            }
+        }
+        next += 1;
+    }
+    parts
+}
+
+/// The models whose relations a model reads, itself or through ephemeral models.
+fn relations_read<'a>(
+    compilation: &'a Compilation,
+    model: &'a CompiledModel,
+) -> Vec<&'a CompiledModel> {
+    let mut read: Vec<&CompiledModel> = inlined(compilation, model)
+        .into_iter()
+        .flat_map(|part| part.model_dependencies())
+        .filter_map(|id| compilation.model(id))
+        .filter(|model| model.config.materialization != Materialization::Ephemeral)
+        .collect();
+    read.sort_by(|left, right| left.id.cmp(&right.id));
+    read.dedup_by(|left, right| left.id == right.id);
+    read
+}
+
+/// Why a model has to be built although its version has not changed. A version
+/// covers the SQL and the states of the sources; it does not tell that an
+/// upstream table was written again at the same version (one partition, a full
+/// refresh), nor anything about a source whose state cannot be observed.
+fn unsettled_inputs(
+    compilation: &Compilation,
+    model: &CompiledModel,
+    decision: &Decision,
+    evidence: &ModelEvidence<'_>,
+    requested: bool,
+    will_build: &BTreeSet<ModelId>,
+    materialized: &BTreeMap<String, MaterializedRecord>,
+) -> Option<PlanReason> {
+    let built_at = match (decision.action, &decision.reuse, evidence.current) {
+        (PlanAction::Cached, Some(reuse), _) => &reuse.materialized_at,
+        (PlanAction::Skip, _, Some(current)) => {
+            if requested && current.version.is_partial() {
+                return Some(PlanReason::simple(
+                    ReasonKind::PartitionRun,
+                    "only single partitions were built at this version",
+                ));
+            }
+            &current.materialized_at
+        }
+        _ => return None,
+    };
+    for upstream in relations_read(compilation, model) {
+        let name = upstream.id.logical_name();
+        if will_build.contains(&upstream.id) {
+            return Some(PlanReason::about(
+                ReasonKind::DependencyChange,
+                format!("{name} is written again"),
+                name,
+            ));
+        }
+        if materialized
+            .get(&name)
+            .is_some_and(|record| cmp_rfc3339(&record.materialized_at, built_at).is_gt())
+        {
+            return Some(PlanReason::about(
+                ReasonKind::DependencyChange,
+                format!("{name} was built after this model"),
+                name,
+            ));
+        }
+    }
+    if decision.action == PlanAction::Skip {
+        for part in inlined(compilation, model) {
+            for (source, state) in &part.version_detail.sources {
+                if state == UNOBSERVED {
+                    return Some(PlanReason::about(
+                        ReasonKind::SourceChange,
+                        format!("whether {source} changed cannot be told"),
+                        source.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// The planner's verdict for one model: the action, the structured reasons

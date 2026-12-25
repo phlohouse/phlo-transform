@@ -258,20 +258,21 @@ fn parse_incremental(directives: &mut Directives, name: String, value: String, l
 
     let strategy = if let Some((key, columns)) = value.split_once('=') {
         let columns = split_columns(columns);
+        // `key=a partition=b` is not a list of columns.
+        let listed = !columns.is_empty() && !columns.iter().any(|column| column.contains('='));
         match key.trim().to_ascii_lowercase().as_str() {
-            "key" if !columns.is_empty() => Some(IncrementalStrategy::Key { columns }),
-            "partition" if !columns.is_empty() => Some(IncrementalStrategy::Partition { columns }),
-            "window" if !columns.is_empty() => Some(IncrementalStrategy::TimeWindow {
+            "key" if listed => Some(IncrementalStrategy::Key { columns }),
+            "partition" if listed => Some(IncrementalStrategy::Partition { columns }),
+            "window" if listed && columns.len() == 1 => Some(IncrementalStrategy::TimeWindow {
                 column: columns[0].clone(),
                 overlap_seconds: None,
             }),
             _ => None,
         }
     } else {
-        match value.split_whitespace().next().map(str::to_ascii_lowercase) {
-            Some(word) if word == "append" => Some(IncrementalStrategy::Append),
-            _ => None,
-        }
+        value
+            .eq_ignore_ascii_case("append")
+            .then_some(IncrementalStrategy::Append)
     };
 
     match strategy {
@@ -501,7 +502,16 @@ mod tests {
 
     #[test]
     fn invalid_incremental_is_reported() {
-        let directives = parse_directives("-- @incremental nonsense\nselect 1");
-        assert_eq!(directives.issues[0].kind, DirectiveIssueKind::InvalidValue);
+        for value in [
+            "nonsense",
+            "append key=id",
+            "key=id partition=day",
+            "window=updated_at overlap=2h",
+            "window=updated_at, created_at",
+        ] {
+            let directives = parse_directives(&format!("-- @incremental {value}\nselect 1"));
+            assert_eq!(directives.incremental, None, "{value}");
+            assert_eq!(directives.issues[0].kind, DirectiveIssueKind::InvalidValue);
+        }
     }
 }

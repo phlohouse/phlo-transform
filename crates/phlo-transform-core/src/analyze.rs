@@ -15,13 +15,15 @@
 //! silently presenting partial inputs as exact.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
-use sqlparser::ast::Statement;
+use sqlparser::ast::{visit_expressions, Statement};
 use sqlparser::ast::{
-    BinaryOperator, Expr, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr, InTarget,
-    JoinConstraint, JoinOperator, OrderByKind, Query, Select, SelectItem,
-    SelectItemQualifiedWildcardKind, SetExpr, TableFactor, TableWithJoins, UnaryOperator,
-    WindowType,
+    BinaryOperator, ExcludeSelectItem, Expr, FunctionArg, FunctionArgExpr, FunctionArguments,
+    GroupByExpr, InTarget, JoinConstraint, JoinOperator, ObjectName, OrderByKind, Query,
+    RenameSelectItem, Select, SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
+    SetQuantifier, TableAlias, TableFactor, TableWithJoins, UnaryOperator,
+    WildcardAdditionalOptions, WindowType,
 };
 
 use crate::diagnostics::{codes, Diagnostic};
@@ -120,7 +122,8 @@ impl<'a> Analyzer<'a> {
     ) -> Vec<Column> {
         if let Some(with) = &query.with {
             for cte in &with.cte_tables {
-                let columns = self.analyze_query(&cte.query, current, ctes, model, state);
+                let mut columns = self.analyze_query(&cte.query, current, ctes, model, state);
+                rename_columns(&mut columns, &cte.alias);
                 ctes.insert(cte.alias.name.value.to_lowercase(), columns);
             }
         }
@@ -167,9 +170,20 @@ impl<'a> Analyzer<'a> {
         match body {
             SetExpr::Select(select) => self.analyze_select(select, current, ctes, model, state),
             SetExpr::Query(query) => (self.analyze_query(query, current, ctes, model, state), None),
-            SetExpr::SetOperation { left, right, .. } => {
+            SetExpr::SetOperation {
+                left,
+                right,
+                set_quantifier,
+                ..
+            } => {
                 let (left_columns, _) = self.analyze_set_expr(left, current, ctes, model, state);
                 let (right_columns, _) = self.analyze_set_expr(right, current, ctes, model, state);
+                let (left_columns, right_columns) = match set_quantifier {
+                    SetQuantifier::ByName
+                    | SetQuantifier::AllByName
+                    | SetQuantifier::DistinctByName => matched_by_name(left_columns, right_columns),
+                    _ => (left_columns, right_columns),
+                };
                 if left_columns.len() != right_columns.len() {
                     state.diagnostics.push(
                         Diagnostic::error(
@@ -252,7 +266,18 @@ impl<'a> Analyzer<'a> {
         state: &mut AnalyzeState,
     ) -> (Vec<Column>, Option<Scope>) {
         let mut built = self.build_scope(&select.from, current, ctes, model, state);
-        let scope = std::mem::take(&mut built.scope);
+        let mut scope = std::mem::take(&mut built.scope);
+        scope.aliases = select
+            .projection
+            .iter()
+            .filter_map(|item| match item {
+                SelectItem::ExprWithAlias { expr, alias } => {
+                    Some((alias.value.clone(), expr.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let scope = scope;
 
         // Clause columns become indirect inputs of every output column: they
         // decide which rows and groups exist without flowing into values.
@@ -284,9 +309,21 @@ impl<'a> Analyzer<'a> {
         }
 
         let mut outputs = Vec::new();
-        for item in &select.projection {
+        // `from orders` returns all columns.
+        let all = [SelectItem::Wildcard(WildcardAdditionalOptions::default())];
+        let projection = match select.flavor {
+            SelectFlavor::FromFirstNoSelect => &all[..],
+            _ => &select.projection,
+        };
+        for item in projection {
             match item {
                 SelectItem::UnnamedExpr(expr) => {
+                    if is_columns_expansion(expr) {
+                        state.unknown_relations = true;
+                        state
+                            .limitations
+                            .insert(format!("`{expr}` stands for several columns"));
+                    }
                     let inferred = self.infer(expr, &scope, model, state);
                     let mut inputs = inferred.inputs;
                     inputs.extend(indirect.iter().cloned());
@@ -317,8 +354,15 @@ impl<'a> Analyzer<'a> {
                         complete: inferred.complete && clauses_complete,
                     });
                 }
-                SelectItem::Wildcard(_) => {
-                    for column in scope.all_columns() {
+                SelectItem::Wildcard(options) => {
+                    let columns = self.apply_wildcard_options(
+                        scope.all_columns(),
+                        options,
+                        &scope,
+                        model,
+                        state,
+                    );
+                    for column in columns {
                         let mut column = column;
                         column.inputs.extend(indirect.iter().cloned());
                         if column.complete {
@@ -327,7 +371,7 @@ impl<'a> Analyzer<'a> {
                         outputs.push(column);
                     }
                 }
-                SelectItem::QualifiedWildcard(kind, _) => {
+                SelectItem::QualifiedWildcard(kind, options) => {
                     let qualifier = match kind {
                         SelectItemQualifiedWildcardKind::ObjectName(name) => name
                             .0
@@ -353,6 +397,8 @@ impl<'a> Analyzer<'a> {
                             );
                         }
                     }
+                    let matched =
+                        self.apply_wildcard_options(matched, options, &scope, model, state);
                     for column in matched {
                         let mut column = column;
                         column.inputs.extend(indirect.iter().cloned());
@@ -384,6 +430,64 @@ impl<'a> Analyzer<'a> {
 
         report_duplicate_outputs(&outputs, model, state);
         (outputs, Some(scope))
+    }
+
+    /// `* EXCLUDE (...)`, `* REPLACE (...)` and `* RENAME (...)`.
+    fn apply_wildcard_options(
+        &self,
+        mut columns: Vec<Column>,
+        options: &WildcardAdditionalOptions,
+        scope: &Scope,
+        model: &ModelId,
+        state: &mut AnalyzeState,
+    ) -> Vec<Column> {
+        let mut excluded: Vec<&str> = Vec::new();
+        match &options.opt_exclude {
+            Some(ExcludeSelectItem::Single(name)) => excluded.extend(last_name(name)),
+            Some(ExcludeSelectItem::Multiple(names)) => {
+                excluded.extend(names.iter().filter_map(last_name))
+            }
+            None => {}
+        }
+        if let Some(except) = &options.opt_except {
+            excluded.push(&except.first_element.value);
+            excluded.extend(except.additional_elements.iter().map(|name| &*name.value));
+        }
+        columns.retain(|column| {
+            !excluded
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&column.name))
+        });
+        for replacement in options.opt_replace.iter().flat_map(|option| &option.items) {
+            let inferred = self.infer(&replacement.expr, scope, model, state);
+            for column in &mut columns {
+                if column
+                    .name
+                    .eq_ignore_ascii_case(&replacement.column_name.value)
+                {
+                    column.data_type = inferred.data_type.clone();
+                    column.nullability = inferred.nullability;
+                    column.inputs = inferred.inputs.clone();
+                    column.complete = inferred.complete;
+                }
+            }
+        }
+        let renames = match &options.opt_rename {
+            Some(RenameSelectItem::Single(rename)) => std::slice::from_ref(rename),
+            Some(RenameSelectItem::Multiple(renames)) => renames,
+            None => &[],
+        };
+        for rename in renames {
+            for column in &mut columns {
+                if column.name.eq_ignore_ascii_case(&rename.ident.value) {
+                    column.name = rename.alias.value.clone();
+                }
+            }
+        }
+        if options.opt_ilike.is_some() {
+            state.unknown_relations = true;
+        }
+        columns
     }
 
     /// Indirect inputs contributed by join constraints, plus whether every
@@ -418,9 +522,34 @@ impl<'a> Analyzer<'a> {
             built.scope.relations.push(relation);
         }
         for join in &table.joins {
-            let Some(right) = self.table_factor(&join.relation, built, current, ctes, model, state)
+            let Some(mut right) =
+                self.table_factor(&join.relation, built, current, ctes, model, state)
             else {
                 continue;
+            };
+            // Rows without a match are kept, with NULL for the other side. The rest of
+            // the query can still leave those rows out (`where other.id is not null`).
+            match &join.join_operator {
+                JoinOperator::Left(_) | JoinOperator::LeftOuter(_) | JoinOperator::OuterApply => {
+                    right.make_nullable()
+                }
+                JoinOperator::Right(_) | JoinOperator::RightOuter(_) => built.scope.make_nullable(),
+                JoinOperator::FullOuter(_) => {
+                    right.make_nullable();
+                    built.scope.make_nullable();
+                }
+                _ => {}
+            }
+            // A semi or anti join only filters: one side's columns are not there.
+            let kept = match &join.join_operator {
+                JoinOperator::Semi(_)
+                | JoinOperator::LeftSemi(_)
+                | JoinOperator::Anti(_)
+                | JoinOperator::LeftAnti(_) => Some(built.scope.relations.clone()),
+                JoinOperator::RightSemi(_) | JoinOperator::RightAnti(_) => {
+                    Some(vec![right.clone()])
+                }
+                _ => None,
             };
             let using = match &join.join_operator {
                 JoinOperator::Join(constraint)
@@ -430,6 +559,12 @@ impl<'a> Analyzer<'a> {
                 | JoinOperator::Right(constraint)
                 | JoinOperator::RightOuter(constraint)
                 | JoinOperator::FullOuter(constraint)
+                | JoinOperator::Semi(constraint)
+                | JoinOperator::LeftSemi(constraint)
+                | JoinOperator::RightSemi(constraint)
+                | JoinOperator::Anti(constraint)
+                | JoinOperator::LeftAnti(constraint)
+                | JoinOperator::RightAnti(constraint)
                 | JoinOperator::CrossJoin(constraint) => constraint.clone(),
                 _ => JoinConstraint::None,
             };
@@ -502,6 +637,9 @@ impl<'a> Analyzer<'a> {
                     // A natural join keys on the columns both sides share.
                     let mut combined = built.scope.clone();
                     combined.relations.push(right.clone());
+                    let mut own = right.clone();
+                    own.columns
+                        .retain(|column| built.scope.resolve(None, &column.name).is_empty());
                     for column in &right.columns {
                         if built
                             .scope
@@ -518,11 +656,14 @@ impl<'a> Analyzer<'a> {
                             ));
                         }
                     }
-                    built.scope.relations.push(right);
+                    built.scope.relations.push(own);
                 }
                 JoinConstraint::None => {
                     built.scope.relations.push(right);
                 }
+            }
+            if let Some(kept) = kept {
+                built.scope.relations = kept;
             }
         }
     }
@@ -544,28 +685,7 @@ impl<'a> Analyzer<'a> {
                     state
                         .limitations
                         .insert("table functions are not analysed".to_string());
-                    // `FROM generate_series(...) AS t(c)` declares its output
-                    // column names in the alias — resolve against those even
-                    // though the function's types stay unknown.
-                    return alias
-                        .as_ref()
-                        .filter(|alias| !alias.columns.is_empty())
-                        .map(|alias| ScopedRelation {
-                            qualifier: Some(alias.name.value.clone()),
-                            columns: alias
-                                .columns
-                                .iter()
-                                .map(|column| Column {
-                                    name: column.name.value.clone(),
-                                    data_type: DataType::Unknown,
-                                    nullability: Nullability::Unknown,
-                                    inputs: Vec::new(),
-                                    // The function's inputs are not analysed,
-                                    // so the column's lineage is incomplete.
-                                    complete: false,
-                                })
-                                .collect(),
-                        });
+                    return Some(function_relation(alias.as_ref(), state));
                 }
                 let parts: Vec<String> = name
                     .0
@@ -580,25 +700,35 @@ impl<'a> Analyzer<'a> {
                 // A CTE shadows workspace relations.
                 if parts.len() == 1 {
                     if let Some(columns) = ctes.get(&parts[0].to_lowercase()) {
-                        return Some(ScopedRelation {
-                            qualifier,
-                            columns: columns.clone(),
-                        });
+                        let mut columns = columns.clone();
+                        if let Some(alias) = alias {
+                            rename_columns(&mut columns, alias);
+                        }
+                        return Some(ScopedRelation { qualifier, columns });
                     }
                 }
 
                 let relation_name = phlo_transform_sql::RelationName::new(parts.clone())?;
-                let columns = match self.resolver.resolve(current, &relation_name) {
+                let mut columns = match self.resolver.resolve(current, &relation_name) {
                     Resolution::Model(id) => self.model_columns(&id, state),
                     Resolution::External(source) => self.source_columns(&source, state),
                     Resolution::Ambiguous(_) => Vec::new(),
                 };
+                if let Some(alias) = alias {
+                    rename_columns(&mut columns, alias);
+                }
                 Some(ScopedRelation { qualifier, columns })
             }
             TableFactor::Derived {
                 subquery, alias, ..
             } => {
-                let columns = self.analyze_query(subquery, current, ctes, model, state);
+                // A lateral subquery reads the relations before it in the FROM clause.
+                state.outer.push(built.scope.clone());
+                let mut columns = self.analyze_query(subquery, current, ctes, model, state);
+                state.outer.pop();
+                if let Some(alias) = alias {
+                    rename_columns(&mut columns, alias);
+                }
                 Some(ScopedRelation {
                     qualifier: alias.as_ref().map(|alias| alias.name.value.clone()),
                     columns,
@@ -625,7 +755,16 @@ impl<'a> Analyzer<'a> {
                     columns,
                 })
             }
+            TableFactor::UNNEST { alias, .. }
+            | TableFactor::Function { alias, .. }
+            | TableFactor::TableFunction { alias, .. } => {
+                state
+                    .limitations
+                    .insert("table functions are not analysed".to_string());
+                Some(function_relation(alias.as_ref(), state))
+            }
             _ => {
+                state.unknown_relations = true;
                 state
                     .limitations
                     .insert("unsupported FROM item".to_string());
@@ -744,6 +883,15 @@ impl<'a> Analyzer<'a> {
                 if idents.len() >= 2 {
                     let name = &idents[idents.len() - 1].value;
                     let qualifier = &idents[idents.len() - 2].value;
+                    if scope.params.contains(&idents[0].value.to_lowercase()) {
+                        return Inferred::unknown();
+                    }
+                    if visible_columns(scope, Some(qualifier), name, state).is_empty() {
+                        if let Some(mut column) = struct_column(scope, idents, state) {
+                            retag(&mut column.inputs, Transformation::Transformation, expr);
+                            return Inferred::unknown_from(column.inputs, column.complete);
+                        }
+                    }
                     self.resolve_column(scope, Some(qualifier), name, model, state)
                 } else {
                     Inferred::unknown()
@@ -767,7 +915,7 @@ impl<'a> Analyzer<'a> {
                 let mut inner = self.infer(inner, scope, model, state);
                 retag(&mut inner.inputs, Transformation::Transformation, expr);
                 let nullability = if matches!(kind, sqlparser::ast::CastKind::TryCast) {
-                    Nullability::Nullable
+                    Nullability::Unknown
                 } else {
                     inner.nullability
                 };
@@ -914,7 +1062,7 @@ impl<'a> Analyzer<'a> {
                 let mut nullability = if else_result.is_some() {
                     Nullability::NotNull
                 } else {
-                    Nullability::Nullable
+                    Nullability::Unknown
                 };
                 for case_when in conditions {
                     let condition = self.infer(&case_when.condition, scope, model, state);
@@ -962,6 +1110,13 @@ impl<'a> Analyzer<'a> {
                     FunctionArguments::List(list) => {
                         for arg in &list.args {
                             if let FunctionArg::Unnamed(FunctionArgExpr::Expr(arg_expr)) = arg {
+                                let params = arrow_params(arg_expr, scope, state);
+                                let lambda = (!params.is_empty()).then(|| {
+                                    let mut inner = scope.clone();
+                                    inner.params.extend(params);
+                                    inner
+                                });
+                                let scope = lambda.as_ref().unwrap_or(scope);
                                 let inferred = self.infer(arg_expr, scope, model, state);
                                 complete &= inferred.complete;
                                 aggregates |= inferred.aggregates;
@@ -1025,7 +1180,7 @@ impl<'a> Analyzer<'a> {
                 retag(&mut inner.inputs, Transformation::Transformation, expr);
                 Inferred {
                     data_type: DataType::BigInt,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                     inputs: inner.inputs,
                     complete: inner.complete,
                     aggregates: inner.aggregates,
@@ -1053,7 +1208,7 @@ impl<'a> Analyzer<'a> {
                 dedup(&mut inputs);
                 Inferred {
                     data_type: DataType::Varchar,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                     inputs,
                     complete,
                     aggregates,
@@ -1085,7 +1240,7 @@ impl<'a> Analyzer<'a> {
                 dedup(&mut inputs);
                 Inferred {
                     data_type: DataType::Varchar,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                     inputs,
                     complete,
                     aggregates,
@@ -1101,6 +1256,16 @@ impl<'a> Analyzer<'a> {
                     complete: inner.complete,
                     aggregates: inner.aggregates,
                 }
+            }
+            Expr::Lambda(lambda) => {
+                let mut inner = scope.clone();
+                inner.params.extend(
+                    lambda
+                        .params
+                        .iter()
+                        .map(|param| param.name.value.to_lowercase()),
+                );
+                self.infer(&lambda.body, &inner, model, state)
             }
             Expr::Interval(_)
             | Expr::Tuple(_)
@@ -1135,7 +1300,31 @@ impl<'a> Analyzer<'a> {
         model: &ModelId,
         state: &mut AnalyzeState,
     ) -> Inferred {
-        let matches = scope.resolve(qualifier, name);
+        if qualifier.is_none() && scope.params.contains(&name.to_lowercase()) {
+            return Inferred::unknown();
+        }
+        let matches = visible_columns(scope, qualifier, name, state);
+        if matches.is_empty()
+            && is_engine_name(name)
+            && qualifier.is_none_or(|relation| scope.has_relation(relation))
+        {
+            return Inferred::unknown();
+        }
+        if matches.is_empty() && qualifier.is_none() {
+            // Engines other than Trino let a query use its own output names.
+            let mut inner = scope.clone();
+            if let Some(position) = inner
+                .aliases
+                .iter()
+                .position(|(alias, _)| alias.eq_ignore_ascii_case(name))
+            {
+                let (_, expr) = inner.aliases.remove(position);
+                return self.infer(&expr, &inner, model, state);
+            }
+            if scope.has_relation(name) {
+                return Inferred::unknown();
+            }
+        }
         match matches.as_slice() {
             [] => {
                 let identifier = match qualifier {
@@ -1240,13 +1429,184 @@ struct ScopedRelation {
     columns: Vec<Column>,
 }
 
+impl ScopedRelation {
+    fn make_nullable(&mut self) {
+        for column in &mut self.columns {
+            if column.nullability == Nullability::NotNull {
+                column.nullability = Nullability::Unknown;
+            }
+        }
+    }
+}
+
+/// The columns a table function returns: its alias names them, or nothing does.
+fn function_relation(alias: Option<&TableAlias>, state: &mut AnalyzeState) -> ScopedRelation {
+    let names = alias.map(|alias| alias.columns.as_slice()).unwrap_or(&[]);
+    if names.is_empty() {
+        state.unknown_relations = true;
+    }
+    ScopedRelation {
+        qualifier: alias.map(|alias| alias.name.value.clone()),
+        columns: names
+            .iter()
+            .map(|column| Column {
+                name: column.name.value.clone(),
+                data_type: DataType::Unknown,
+                nullability: Nullability::Unknown,
+                inputs: Vec::new(),
+                // The function's inputs are not analysed,
+                // so the column's lineage is incomplete.
+                complete: false,
+            })
+            .collect(),
+    }
+}
+
+/// Apply the column list of an alias: `(select id from t) AS x(order_id)`.
+fn rename_columns(columns: &mut [Column], alias: &TableAlias) {
+    for (column, renamed) in columns.iter_mut().zip(&alias.columns) {
+        column.name = renamed.name.value.clone();
+    }
+}
+
+fn last_name(name: &ObjectName) -> Option<&str> {
+    Some(name.0.last()?.as_ident()?.value.as_str())
+}
+
+/// `COLUMNS('order.*')` in a select list.
+fn is_columns_expansion(expr: &Expr) -> bool {
+    matches!(expr, Expr::Function(function)
+        if last_name(&function.name).is_some_and(|name| name.eq_ignore_ascii_case("columns")))
+}
+
+/// Names that an engine adds by itself: DuckDB's row id and column positions
+/// (`#1`), Trino's hidden columns (`"$path"`).
+fn is_engine_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("rowid") || name.starts_with(['#', '$'])
+}
+
+/// The columns a name can mean here, then in the queries around this one.
+fn visible_columns(
+    scope: &Scope,
+    qualifier: Option<&str>,
+    name: &str,
+    state: &AnalyzeState,
+) -> Vec<Column> {
+    std::iter::once(scope)
+        .chain(state.outer.iter().rev())
+        .map(|scope| scope.resolve(qualifier, name))
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
+}
+
+/// The parameters of the lambdas in a function's argument (`x -> x > 0`). The parser
+/// reads the arrow as the JSON operator, so its left side is a parameter when it is
+/// a bare name that is no column.
+fn arrow_params(argument: &Expr, scope: &Scope, state: &AnalyzeState) -> Vec<String> {
+    let mut params = Vec::new();
+    let _ = visit_expressions(argument, |expr| {
+        if let Expr::BinaryOp {
+            left,
+            op: BinaryOperator::Arrow,
+            right,
+        } = expr
+        {
+            let names = match left.as_ref() {
+                Expr::Tuple(names) => names.as_slice(),
+                Expr::Nested(name) => std::slice::from_ref(name.as_ref()),
+                name => std::slice::from_ref(name),
+            };
+            for name in names {
+                match name {
+                    Expr::Identifier(name)
+                        if !matches!(right.as_ref(), Expr::Value(_))
+                            && visible_columns(scope, None, &name.value, state).is_empty() =>
+                    {
+                        params.push(name.value.to_lowercase())
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    params
+}
+
+/// The struct column behind `address.city` or `customer.address.city`.
+fn struct_column(
+    scope: &Scope,
+    idents: &[sqlparser::ast::Ident],
+    state: &AnalyzeState,
+) -> Option<Column> {
+    let found = visible_columns(scope, None, &idents[0].value, state);
+    let found = match found.is_empty() && idents.len() > 2 {
+        true => visible_columns(scope, Some(&idents[0].value), &idents[1].value, state),
+        false => found,
+    };
+    match found.len() {
+        1 => found.into_iter().next(),
+        _ => None,
+    }
+}
+
+/// `UNION BY NAME`: both sides with the same columns in the same order, and
+/// NULL where a side has none.
+fn matched_by_name(left: Vec<Column>, right: Vec<Column>) -> (Vec<Column>, Vec<Column>) {
+    let find = |columns: &[Column], name: &str| {
+        columns
+            .iter()
+            .find(|column| column.name.eq_ignore_ascii_case(name))
+            .cloned()
+    };
+    let absent = |other: &Column| Column {
+        nullability: Nullability::Nullable,
+        inputs: Vec::new(),
+        ..other.clone()
+    };
+    let mut names: Vec<&Column> = left.iter().collect();
+    names.extend(
+        right
+            .iter()
+            .filter(|column| find(&left, &column.name).is_none()),
+    );
+    names
+        .into_iter()
+        .map(|column| {
+            (
+                find(&left, &column.name).unwrap_or_else(|| absent(column)),
+                find(&right, &column.name).unwrap_or_else(|| absent(column)),
+            )
+        })
+        .unzip()
+}
+
 /// The set of relations in scope for a SELECT.
 #[derive(Clone, Debug, Default)]
 struct Scope {
     relations: Vec<ScopedRelation>,
+    /// The query's own output names with what they stand for.
+    aliases: Vec<(String, Expr)>,
+    /// The parameters of the lambdas around an expression, in lower case.
+    params: Vec<String>,
 }
 
 impl Scope {
+    fn make_nullable(&mut self) {
+        for relation in &mut self.relations {
+            relation.make_nullable();
+        }
+    }
+
+    fn has_relation(&self, name: &str) -> bool {
+        self.relations.iter().any(|relation| {
+            relation
+                .qualifier
+                .as_deref()
+                .is_some_and(|qualifier| qualifier.eq_ignore_ascii_case(name))
+        })
+    }
+
     fn all_columns(&self) -> Vec<Column> {
         self.relations
             .iter()
@@ -1331,6 +1691,8 @@ struct AnalyzeState {
     /// True when at least one input relation's schema was unavailable, so
     /// unresolved column references may be false positives.
     unknown_relations: bool,
+    /// The scopes that a subquery being analysed can also read.
+    outer: Vec<Scope>,
 }
 
 /// Retag every direct input with the transformation `expr` applies, and
@@ -1524,8 +1886,10 @@ fn infer_value(value: &sqlparser::ast::Value) -> Inferred {
     use sqlparser::ast::Value;
     let (data_type, nullability) = match value {
         Value::Number(text, _) => (
-            if text.contains('.') || text.contains('e') || text.contains('E') {
+            if text.contains(['e', 'E']) {
                 DataType::Double
+            } else if text.contains('.') {
+                DataType::Decimal
             } else {
                 DataType::Integer
             },
@@ -1580,14 +1944,23 @@ fn infer_binary(op: &BinaryOperator, left: Inferred, right: Inferred, expr: &Exp
     use BinaryOperator::*;
     match op {
         Plus | Minus | Multiply | Modulo => Inferred {
-            data_type: DataType::widen(&left.data_type, &right.data_type),
+            // Dates and times have their own arithmetic (`date - date`).
+            data_type: if left.data_type.is_numeric() && right.data_type.is_numeric() {
+                DataType::widen(&left.data_type, &right.data_type)
+            } else {
+                DataType::Unknown
+            },
             nullability,
             inputs,
             complete,
             aggregates,
         },
         Divide => Inferred {
-            data_type: if left.data_type.is_numeric() && right.data_type.is_numeric() {
+            // Engines disagree on `integer / integer` and on decimals.
+            data_type: if [&left.data_type, &right.data_type].contains(&&DataType::Double)
+                && left.data_type.is_numeric()
+                && right.data_type.is_numeric()
+            {
                 DataType::Double
             } else {
                 DataType::Unknown
@@ -1625,8 +1998,16 @@ fn infer_function(
     let nullability = Nullability::Unknown;
     let result = match name {
         "count" | "count_if" => DataType::BigInt,
-        "sum" => first,
-        "avg" | "approx_percentile" | "stddev" | "variance" => DataType::Double,
+        "sum" => match first {
+            DataType::TinyInt | DataType::SmallInt | DataType::Integer => DataType::BigInt,
+            other if other.is_numeric() => other,
+            // DuckDB adds up words that are numbers, as a seed's are.
+            _ => DataType::Unknown,
+        },
+        // The average of a decimal is a decimal in Trino and a double in DuckDB.
+        "avg" if first == DataType::Decimal => DataType::Unknown,
+        "avg" | "stddev" | "variance" => DataType::Double,
+        "approx_percentile" => first,
         "min" | "max" | "arbitrary" | "any_value" => first,
         "approx_distinct" => DataType::BigInt,
         "bool_and" | "bool_or" | "every" => DataType::Boolean,
@@ -1651,8 +2032,14 @@ fn infer_function(
         "length" | "cardinality" => DataType::BigInt,
         "abs" | "round" | "truncate" | "ceil" | "floor" | "sign" => first,
         "date" | "current_date" => DataType::Date,
-        "now" | "current_timestamp" | "localtimestamp" => DataType::TimestampTz,
-        "date_trunc" => DataType::Timestamp,
+        "now" | "current_timestamp" => DataType::TimestampTz,
+        "localtimestamp" => DataType::Timestamp,
+        "date_trunc" => match args.get(1) {
+            Some(DataType::Timestamp) => DataType::Timestamp,
+            Some(DataType::TimestampTz) => DataType::TimestampTz,
+            // A date stays one in Trino and becomes a timestamp in DuckDB.
+            _ => DataType::Unknown,
+        },
         "cast" | "try_cast" => first,
         "row_number" | "rank" | "dense_rank" | "ntile" => DataType::BigInt,
         "json_extract" => DataType::Unknown,

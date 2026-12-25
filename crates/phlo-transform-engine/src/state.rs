@@ -44,6 +44,8 @@ pub struct StoredPlan {
     pub models: Vec<StoredPlanModel>,
     pub seeds: Vec<StoredPlanSeed>,
     pub tests: Vec<StoredPlanTest>,
+    #[serde(default)]
+    pub options: crate::plan::PlanOptions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -58,6 +60,9 @@ pub struct StoredPlanModel {
     pub full_rebuild: bool,
     #[serde(default)]
     pub watermark: Option<String>,
+    /// Not asked for: another model needed it.
+    #[serde(default)]
+    pub dependency: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1700,9 +1705,11 @@ mod tests {
         let store = SqliteStateStore::in_memory().unwrap();
         let timestamp = now_rfc3339();
         let stored_plan = StoredPlan {
+            options: Default::default(),
             plan_id: "plan-1".to_string(),
             environment: Some("ci".to_string()),
             models: vec![StoredPlanModel {
+                dependency: false,
                 id: "assay.raw".to_string(),
                 target: "assay.raw".to_string(),
                 action: "build".to_string(),
@@ -1934,6 +1941,7 @@ mod tests {
                         reference_hash: None,
                     },
                     &StoredPlan {
+                        options: Default::default(),
                         plan_id: "plan".to_string(),
                         environment: Some("prod".to_string()),
                         models: Vec::new(),
@@ -2110,6 +2118,7 @@ mod tests {
                         reference_hash: None,
                     },
                     &StoredPlan {
+                        options: Default::default(),
                         plan_id: "plan".to_string(),
                         environment: Some("prod".to_string()),
                         models: Vec::new(),
@@ -2184,6 +2193,7 @@ mod tests {
     fn latest_run_orders_same_second_starts_chronologically() {
         let store = SqliteStateStore::in_memory().unwrap();
         let plan = StoredPlan {
+            options: Default::default(),
             plan_id: "plan".to_string(),
             environment: Some("ci/x".to_string()),
             models: Vec::new(),

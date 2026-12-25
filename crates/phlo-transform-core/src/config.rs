@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use globset::{GlobBuilder, GlobMatcher};
+use phlo_transform_sql::Materialization;
 use serde::Deserialize;
 use walkdir::WalkDir;
 
@@ -39,7 +40,7 @@ pub struct PhloConfig {
 
 /// The `[seeds]` section: defaults for `seeds/**/*.csv` files.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SeedsConfig {
     /// Schema the seed CSVs are loaded into (workspace default schema
     /// applies when unset).
@@ -48,7 +49,7 @@ pub struct SeedsConfig {
 
 /// A `[seed."<name>"]` section.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SeedConfig {
     /// Per-seed target schema override.
     pub schema: Option<String>,
@@ -65,14 +66,14 @@ pub enum CrossWorkflowPolicy {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DependenciesConfig {
     pub cross_workflow: CrossWorkflowPolicy,
 }
 
 /// A `[model.<name>]` section.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ModelContractConfig {
     /// `[model.<name>.contract]`.
     pub contract: ContractSettings,
@@ -89,7 +90,7 @@ pub struct ModelContractConfig {
 
 /// The `[model.<name>.diff]` settings.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DiffConfig {
     pub max_added_rows: Option<i64>,
     pub max_removed_rows: Option<i64>,
@@ -103,7 +104,7 @@ pub struct DiffConfig {
 
 /// Per-column numeric tolerances for diffing.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ToleranceConfig {
     pub absolute_tolerance: Option<f64>,
     pub relative_tolerance: Option<f64>,
@@ -111,7 +112,7 @@ pub struct ToleranceConfig {
 
 /// The `[model.<name>.incremental]` settings.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct IncrementalModelConfig {
     pub strategy: Option<String>,
     pub key: Option<String>,
@@ -123,7 +124,7 @@ pub struct IncrementalModelConfig {
 
 /// The `[model.<name>.contract]` settings.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ContractSettings {
     /// When true, contract violations are errors; otherwise warnings.
     pub enforced: bool,
@@ -131,7 +132,7 @@ pub struct ContractSettings {
 
 /// A `[model.<name>.columns.<column>]` section.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ColumnContractConfig {
     #[serde(rename = "type")]
     pub data_type: Option<String>,
@@ -139,7 +140,7 @@ pub struct ColumnContractConfig {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct TransformConfig {
     /// Namespace used for files directly inside `transforms/`.
     pub default_namespace: Option<String>,
@@ -153,7 +154,7 @@ pub struct TransformConfig {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DiscoveryConfig {
     /// Additional include globs, relative to the workspace root.
     pub include: Vec<String>,
@@ -163,11 +164,12 @@ pub struct DiscoveryConfig {
 
 /// Contents of an optional `transform.toml` at a transform root.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct TransformRootConfig {
     pub namespace: Option<String>,
     /// Root-level default materialisation.
-    pub materialized: Option<String>,
+    #[serde(deserialize_with = "materialization")]
+    pub materialized: Option<Materialization>,
     /// Root-level owner.
     pub owner: Option<String>,
     /// Root-level tags.
@@ -178,15 +180,47 @@ pub struct TransformRootConfig {
 
 /// A `[folder.<path>]` section inside `transform.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct FolderConfig {
-    pub materialized: Option<String>,
+    #[serde(deserialize_with = "materialization")]
+    pub materialized: Option<Materialization>,
     pub owner: Option<String>,
     pub tags: Vec<String>,
     pub schema: Option<String>,
 }
 
+fn materialization<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Materialization>, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    match Materialization::parse(&value) {
+        Some(parsed) => Ok(Some(parsed)),
+        None => Err(serde::de::Error::custom(format!(
+            "unknown materialisation `{value}`; use `view`, `table`, `incremental` or `ephemeral`"
+        ))),
+    }
+}
+
+/// The sections that a workspace can have. Phlo reads `[phlo_transform]`.
+const SECTIONS: [&str; 7] = [
+    INCLUDE,
+    "transform",
+    "model",
+    "dependencies",
+    "seeds",
+    "seed",
+    "phlo_transform",
+];
+
 impl PhloConfig {
+    /// Sections that nothing reads, such as a misspelt `[modle]`, with their files.
+    pub fn unknown_sections(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.origins
+            .iter()
+            .filter(|(key, _)| key.len() == 1 && !SECTIONS.contains(&key[0].as_str()))
+            .map(|(key, file)| (key[0].as_str(), file.as_str()))
+    }
+
     /// The files that hold the setting at `path` or a part of it.
     pub fn files_of<'a>(&'a self, path: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
         self.origins
@@ -535,6 +569,48 @@ mod tests {
         )]);
         assert_eq!(path, "contracts/sales.toml");
         assert!(message.contains("line 2"), "{message}");
+    }
+
+    #[test]
+    fn a_misspelt_setting_is_refused() {
+        for (text, name) in [
+            ("[transform]\ndefault_shema = \"a\"\n", "default_shema"),
+            ("[model.a.contract]\nenforce = true\n", "enforce"),
+            ("[model.a.columns]\nid = { typ = \"bigint\" }\n", "typ"),
+            ("[model.a.incremental]\nkeys = \"id\"\n", "keys"),
+            ("[model.a]\ncolumn = {}\n", "column"),
+        ] {
+            let (path, message) = refusal(&[("phlo.toml", text)]);
+            assert_eq!(path, "phlo.toml");
+            assert!(
+                message.contains(&format!("unknown field `{name}`")),
+                "{message}"
+            );
+        }
+        let workspace = tempfile::tempdir().expect("tempdir");
+        for text in [
+            "[folder.marts]\nmaterialised = \"table\"\n",
+            "materialized = \"tabel\"\n",
+        ] {
+            std::fs::write(workspace.path().join("transform.toml"), text).expect("write");
+            assert!(
+                read_root_config(workspace.path(), Path::new("")).is_err(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_section_that_nothing_reads_is_named() {
+        let config = read(&[(
+            "phlo.toml",
+            "[modle.a.contract]\nenforced = true\n[phlo_transform.sources]\n",
+        )])
+        .expect("readable");
+        assert_eq!(
+            config.unknown_sections().collect::<Vec<_>>(),
+            [("modle", "phlo.toml")]
+        );
     }
 
     #[test]

@@ -1130,11 +1130,7 @@ fn git_workspace() -> tempfile::TempDir {
     let root = dir.path();
     std::fs::create_dir_all(root.join("transforms/assay")).expect("mkdir");
     std::fs::create_dir_all(root.join("seeds")).expect("mkdir");
-    std::fs::write(
-        root.join("phlo.toml"),
-        "[transform]\nroots = [\"transforms\"]\n",
-    )
-    .expect("phlo.toml");
+    std::fs::write(root.join("phlo.toml"), "[transform]\n").expect("phlo.toml");
     std::fs::write(
         root.join("transforms/assay/raw.sql"),
         "select * from raw.events\n",
@@ -1408,11 +1404,7 @@ fn plan_since_outside_a_repository_errors() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("transforms/assay")).expect("mkdir");
-    std::fs::write(
-        root.join("phlo.toml"),
-        "[transform]\nroots = [\"transforms\"]\n",
-    )
-    .expect("phlo.toml");
+    std::fs::write(root.join("phlo.toml"), "[transform]\n").expect("phlo.toml");
     std::fs::write(root.join("transforms/assay/raw.sql"), "select 1\n").expect("raw.sql");
     let output = plan_since(root, &["plan", "--since", "main"]);
     assert!(!output.status.success());

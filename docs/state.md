@@ -53,6 +53,14 @@ enrich compilation this way when a target is configured (or with
 `--catalogue`), so an Iceberg source commit invalidates dependent model
 versions and produces a `source_change` build reason.
 
+A source that has no state to show (a view, or a file that the SQL reads with
+`read_csv(...)`) could have changed, so the models that read it are built on
+every run. A relation that does not answer counts as such a source.
+
+A version says what a model was built from, not when. A model is therefore also
+built when a model that it reads was written after it: by a partition run or a
+full refresh at the same version, or because its table had gone.
+
 ## Cached reuse
 
 `Planner` classifies a model as `cached` when its desired version is not
@@ -84,8 +92,8 @@ the identity verifies, rather than rebuilding identical content.
 
 `output_identity` is the adapter's strong physical identity: an unchanged
 value proves the same materialised output (Trino reports the Iceberg
-snapshot id; a non-Iceberg relation — or DuckDB, whose schema+row-count
-`source_state` cannot detect in-place updates — reports `None`). Adapters
+snapshot id; a non-Iceberg relation — or DuckDB, which has no
+identity but its rows — reports `None`). Adapters
 without provable identity cannot authorise cross-environment reuse. The
 broader `source_state` fingerprint remains for source-change detection;
 only `output_identity` is cache evidence.

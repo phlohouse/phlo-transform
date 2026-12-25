@@ -704,3 +704,209 @@ fn ephemeral_models_inline_into_dependents() {
     assert!(!test.sql.contains("main.order_filters"), "{}", test.sql);
     assert!(test.sql.contains("\"order_id\" is null"), "{}", test.sql);
 }
+
+fn compile_files(files: &[(&str, &str)]) -> phlo_transform_core::Compilation {
+    let workspace = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = workspace.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    compile(&load_project(workspace.path()).expect("workspace should load"))
+}
+
+#[test]
+fn a_model_setting_that_means_nothing_is_an_error() {
+    for (settings, problem) in [
+        (
+            "columns.id]\ntype = \"bigintt\"",
+            "the unknown type `bigintt`",
+        ),
+        (
+            "incremental]\nstrategy = \"keyed\"",
+            "`strategy = \"keyed\"`",
+        ),
+        ("incremental]\nstrategy = \"key\"", "needs `key`"),
+        ("incremental]\nkey = \"id\"", "`strategy = \"\"`"),
+        (
+            "incremental]\nstrategy = \"append\"\noverlap = \"2h\"",
+            "only for the `time-window`",
+        ),
+        (
+            "incremental]\nstrategy = \"time-window\"\ncolumn = \"id\"\noverlap = \"2 weeks\"",
+            "`overlap = \"2 weeks\"`",
+        ),
+    ] {
+        let toml = format!("[model.\"gold.m\".{settings}\n");
+        let compilation = compile_files(&[
+            ("transforms/gold/m.sql", "select 1 as id\n"),
+            ("phlo.toml", &toml),
+        ]);
+        assert_eq!(codes(&compilation), vec!["CONFIG001"], "{toml}");
+        let message = &compilation.diagnostics[0].message;
+        assert!(message.contains(problem), "{message}");
+        assert!(!compilation.is_ok());
+    }
+}
+
+fn contract_messages(sql: &str, columns: &str) -> Vec<(Severity, String)> {
+    compile_files(&[
+        ("transforms/gold/m.sql", sql),
+        ("seeds/pay.csv", "id,amount\n1,2\n"),
+        (
+            "phlo.toml",
+            &format!(
+                "[model.\"gold.m\"]\ncontract = {{ enforced = true }}\ncolumns = {{ {columns} }}\n"
+            ),
+        ),
+    ])
+    .diagnostics
+    .into_iter()
+    .map(|diagnostic| (diagnostic.severity, diagnostic.message))
+    .collect()
+}
+
+#[test]
+fn a_contract_type_that_cannot_be_compared_is_no_error() {
+    let found = contract_messages("select uuid() as id\n", "id = { type = \"uuid\" }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, Severity::Warning);
+    assert!(found[0].1.contains("`uuid` of column `id` is not checked"));
+}
+
+/// These are the spellings that `phlo transform contract` writes.
+#[test]
+fn a_contract_reads_every_type_that_it_can_be_given() {
+    for (value, spelling) in [
+        ("now()", "timestamp with time zone"),
+        ("now()", "timestamp(6) with time zone"),
+        ("cast('a' as timestamp)", "timestamp"),
+        ("cast(1 as double)", "double precision"),
+        ("cast(null as array(varchar))", "array"),
+        ("cast(null as array(varchar))", "array(varchar)"),
+    ] {
+        let sql = format!("select {value} as c\n");
+        let found = contract_messages(&sql, &format!("c = {{ type = \"{spelling}\" }}"));
+        assert!(found.is_empty(), "{spelling}: {found:?}");
+        let found = contract_messages(&sql, "c = { type = \"bigint\" }");
+        assert_eq!(found.len(), 1, "{spelling}: {found:?}");
+    }
+}
+
+/// The rest of the query can leave out the rows that an outer join adds, and
+/// a seed's cell can be empty or not. A test looks at the rows.
+#[test]
+fn a_not_null_contract_does_not_refuse_what_can_be_filled() {
+    for sql in [
+        "select b.id from raw.t t left join pay b on t.id = b.id where b.id is not null\n",
+        "select id from pay p full join pay q using (id)\n",
+        "select id from pay\n",
+        "select trim(id) as id from pay\n",
+        "select case when id = '1' then 'a' when id <> '1' then 'b' end as id from pay\n",
+        "select try_cast(id as bigint) as id from pay\n",
+    ] {
+        let found = contract_messages(sql, "id = { nullable = false }");
+        assert!(
+            found.iter().all(|(level, _)| *level != Severity::Error),
+            "{sql}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_section_is_a_warning() {
+    let compilation = compile_files(&[
+        ("transforms/gold/m.sql", "select 1 as id\n"),
+        (
+            "phlo.toml",
+            "[modle.\"gold.m\".contract]\nenforced = true\n",
+        ),
+    ]);
+    assert!(compilation.is_ok());
+    assert_eq!(
+        compilation.diagnostics[0].message,
+        "nothing reads the section `modle`"
+    );
+}
+
+#[test]
+fn a_contract_is_checked_whatever_the_case_of_its_names() {
+    let compilation = compile_files(&[
+        ("transforms/gold/m.sql", "select 1 as Total\n"),
+        (
+            "phlo.toml",
+            "[model.\"gold.m\"]\ncontract = { enforced = true }\ncolumns = { total = { type = \"varchar\" } }\n",
+        ),
+    ]);
+    assert_eq!(
+        compilation.diagnostics.len(),
+        1,
+        "{:?}",
+        compilation.diagnostics
+    );
+    assert!(compilation.diagnostics[0]
+        .message
+        .contains("expects VARCHAR"));
+}
+
+/// Whether a value from `raw.t` can be NULL is not known, so a test looks.
+#[test]
+fn a_not_null_contract_that_sql_cannot_settle_becomes_a_test() {
+    let contract = |enforced: bool| {
+        let toml = format!(
+            "[model.\"gold.m\"]\ncontract = {{ enforced = {enforced} }}\n\
+             columns = {{ id = {{ nullable = false }}, one = {{ nullable = false }} }}\n"
+        );
+        let compilation = compile_files(&[
+            ("transforms/gold/m.sql", "select id, 1 as one from raw.t\n"),
+            ("phlo.toml", &toml),
+        ]);
+        compilation
+            .tests
+            .iter()
+            .map(|test| test.id.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(contract(true), ["gold.m.generated.not_null_id"]);
+    assert!(contract(false).is_empty());
+}
+
+#[test]
+fn a_changed_assertion_changes_the_version() {
+    let version = |sql: &str| {
+        compile_files(&[("transforms/gold/m.sql", sql)]).models[0]
+            .version
+            .hash
+            .clone()
+    };
+    assert_ne!(
+        version("select id from raw.t\n"),
+        version("-- @not-null id\nselect id from raw.t\n")
+    );
+}
+
+#[test]
+fn reads_syntax_that_only_one_engine_has() {
+    for sql in [
+        "select list_transform([1, 2], lambda x: x + 1) as l",
+        "with a as materialized (select id from raw.t) select id from a",
+        "select cast(json_parse(tags) as array(varchar)) as tags, \
+         cast(json_parse(tags) as map(varchar, bigint)) as counts from raw.t",
+    ] {
+        let compilation = compile_files(&[("transforms/gold/m.sql", sql)]);
+        assert!(compilation.is_ok(), "{sql}: {:?}", compilation.diagnostics);
+    }
+}
+
+#[test]
+fn a_file_that_sql_reads_directly_keeps_its_name() {
+    let compilation = compile_files(&[
+        (
+            "transforms/gold/m.sql",
+            "select * from 'data/a.csv' join raw.t using (id)\n",
+        ),
+        ("phlo.toml", "[transform]\ndefault_catalog = \"lake\"\n"),
+    ]);
+    let sql = &compilation.models[0].compiled_sql;
+    assert!(sql.contains("FROM 'data/a.csv' JOIN lake.raw.t"), "{sql}");
+}

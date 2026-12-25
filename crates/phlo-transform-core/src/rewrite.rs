@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
-use phlo_transform_sql::RelationName;
+use phlo_transform_sql::{CteScopes, RelationName};
 use sqlparser::ast::Statement;
 use sqlparser::ast::{
     Ident, ObjectName, ObjectNamePart, Query, TableAlias, TableFactor, VisitMut, VisitorMut,
@@ -46,7 +46,7 @@ pub(crate) fn rewrite_statements(
 ) -> String {
     for statement in statements.iter_mut() {
         let mut rewriter = RelationRewriter {
-            cte_scopes: Vec::new(),
+            ctes: CteScopes::default(),
             current,
             resolver,
             targets,
@@ -65,7 +65,7 @@ pub(crate) fn rewrite_statements(
 }
 
 struct RelationRewriter<'a> {
-    cte_scopes: Vec<Vec<String>>,
+    ctes: CteScopes,
     current: Option<&'a RegistryEntry>,
     resolver: &'a Resolver,
     targets: &'a BTreeMap<ModelId, Relation>,
@@ -74,39 +74,16 @@ struct RelationRewriter<'a> {
     default_schema: Option<&'a str>,
 }
 
-impl RelationRewriter<'_> {
-    fn is_cte(&self, name: &RelationName) -> bool {
-        if !name.is_simple() {
-            return false;
-        }
-        let needle = name.last();
-        self.cte_scopes
-            .iter()
-            .rev()
-            .any(|scope| scope.iter().any(|candidate| candidate == needle))
-    }
-}
-
 impl VisitorMut for RelationRewriter<'_> {
     type Break = ();
 
     fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
-        let names = query
-            .with
-            .as_ref()
-            .map(|with| {
-                with.cte_tables
-                    .iter()
-                    .map(|cte| cte.alias.name.value.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.cte_scopes.push(names);
+        self.ctes.enter(query);
         ControlFlow::Continue(())
     }
 
     fn post_visit_query(&mut self, _query: &mut Query) -> ControlFlow<Self::Break> {
-        self.cte_scopes.pop();
+        self.ctes.leave();
         ControlFlow::Continue(())
     }
 
@@ -120,7 +97,7 @@ impl VisitorMut for RelationRewriter<'_> {
         else {
             return ControlFlow::Continue(());
         };
-        if args.is_some() {
+        if args.is_some() || is_file(name) {
             return ControlFlow::Continue(());
         }
         let parts: Vec<String> = name
@@ -131,7 +108,7 @@ impl VisitorMut for RelationRewriter<'_> {
         let Some(relation) = RelationName::new(parts) else {
             return ControlFlow::Continue(());
         };
-        if self.is_cte(&relation) {
+        if self.ctes.contains(&relation) {
             return ControlFlow::Continue(());
         }
         let resolution = match self.current {
@@ -175,6 +152,11 @@ impl VisitorMut for RelationRewriter<'_> {
         }
         ControlFlow::Continue(())
     }
+}
+
+/// `from 'orders.csv'`: DuckDB reads the file, which is in no catalog.
+fn is_file(name: &ObjectName) -> bool {
+    matches!(name.0.as_slice(), [ObjectNamePart::Identifier(ident)] if ident.quote_style == Some('\''))
 }
 
 /// A model's physical target, every part quoted exactly as the adapters

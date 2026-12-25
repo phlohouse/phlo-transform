@@ -88,11 +88,15 @@ otherwise recreate the table with a single partition. The value must be a
 valid ISO date (it is spliced into SQL as a date literal), and the flag
 cannot be combined with `--full-refresh`.
 
+A partition run says nothing about the other partitions. A table that was whole at
+the same version stays so; otherwise a later run that selects the model builds all
+of it. A run that only needs it for another model leaves it as it is.
+
 ## Schema evolution in planning
 
 For an existing target, the planner compares the desired output schema with the
-target's actual schema using `classify_schema_change`. Added nullable columns
-are safe, numeric widening is review, removed columns force a full rebuild, a
+target's actual schema using `classify_schema_change`. An added
+column forces a full rebuild of an incremental table, numeric widening is review, removed columns force a full rebuild, a
 column whose type the compiler could not infer is review (the write itself
 fails if the types really clash), and incompatible changes are errors; `schema_change` and `full_rebuild` appear in
 the plan.

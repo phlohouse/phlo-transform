@@ -36,8 +36,17 @@ pub enum Resolution {
 /// Resolution runs once per relation reference in every model, so the
 /// precedence levels are indexed rather than scanned — a linear scan here is
 /// O(models²) on large workspaces.
+///
+/// SQL does not tell `Raw.Orders` from `raw.orders`, so a name that fits no
+/// model as written is looked up again without its case.
 #[derive(Clone, Debug, Default)]
 pub struct Resolver {
+    as_written: Index,
+    folded: Index,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Index {
     by_logical: HashMap<String, Vec<ModelId>>,
     by_namespace: HashMap<(Namespace, String), Vec<ModelId>>,
     by_root: HashMap<(TransformRootId, String), Vec<ModelId>>,
@@ -49,38 +58,8 @@ impl Resolver {
     pub fn new(entries: Vec<RegistryEntry>) -> Self {
         let mut resolver = Self::default();
         for entry in entries {
-            let logical = entry.id.logical_name();
-            resolver
-                .by_logical
-                .entry(logical.clone())
-                .or_default()
-                .push(entry.id.clone());
-            resolver
-                .by_namespace
-                .entry((entry.namespace.clone(), entry.id.local_name()))
-                .or_default()
-                .push(entry.id.clone());
-            if let Some(root) = &entry.root {
-                resolver
-                    .by_root
-                    .entry((root.id, root.relative_path.join(".")))
-                    .or_default()
-                    .push(entry.id.clone());
-            }
-            // `logical == name` and `logical.ends_with(".{name}")` both mean
-            // `name` is a dotted suffix of the logical name.
-            resolver
-                .by_suffix
-                .entry(logical.clone())
-                .or_default()
-                .push(entry.id.clone());
-            for (position, _) in logical.match_indices('.') {
-                resolver
-                    .by_suffix
-                    .entry(logical[position + 1..].to_string())
-                    .or_default()
-                    .push(entry.id.clone());
-            }
+            resolver.as_written.insert(&entry, str::to_string);
+            resolver.folded.insert(&entry, str::to_ascii_lowercase);
         }
         resolver
     }
@@ -94,74 +73,96 @@ impl Resolver {
     /// 4. globally unique workspace model (suffix match);
     /// 5. external source.
     pub fn resolve(&self, current: &RegistryEntry, name: &RelationName) -> Resolution {
-        let full = name.as_dotted();
-
-        if let Some(resolution) = self.unique(self.exact(&full)) {
-            return resolution;
-        }
-
-        if let Some(resolution) = self.unique(self.in_namespace(current, &full)) {
-            return resolution;
-        }
-
-        if let Some(resolution) = self.unique(self.in_root(current, &full)) {
-            return resolution;
-        }
-
-        self.resolve_global(name)
+        self.lookup(Some(current), name)
     }
 
     /// Resolve `name` without model-local context (used by tests).
     pub fn resolve_global(&self, name: &RelationName) -> Resolution {
+        self.lookup(None, name)
+    }
+
+    fn lookup(&self, current: Option<&RegistryEntry>, name: &RelationName) -> Resolution {
         let full = name.as_dotted();
-        if let Some(resolution) = self.unique(self.exact(&full)) {
-            return resolution;
-        }
-        if let Some(resolution) = self.unique(self.suffix(&full)) {
-            return resolution;
-        }
-        // Any relation not produced by the workspace is an external source
-        // candidate. Live catalogue introspection is out of scope for Phase 1.
-        let parts = name.parts().to_vec();
-        Resolution::External(SourceId::new(parts).expect("relation names are non-empty"))
+        self.as_written
+            .lookup(current, &full, str::to_string)
+            .or_else(|| {
+                self.folded
+                    .lookup(current, &full.to_ascii_lowercase(), str::to_ascii_lowercase)
+            })
+            .unwrap_or_else(|| {
+                // Any relation not produced by the workspace is an external source
+                // candidate. Live catalogue introspection is out of scope for Phase 1.
+                let parts = name.parts().to_vec();
+                Resolution::External(SourceId::new(parts).expect("relation names are non-empty"))
+            })
     }
+}
 
-    fn exact(&self, full: &str) -> Vec<ModelId> {
-        self.by_logical.get(full).cloned().unwrap_or_default()
-    }
-
-    fn in_namespace(&self, current: &RegistryEntry, full: &str) -> Vec<ModelId> {
+impl Index {
+    fn insert(&mut self, entry: &RegistryEntry, key: impl Fn(&str) -> String) {
+        let logical = key(&entry.id.logical_name());
+        self.by_logical
+            .entry(logical.clone())
+            .or_default()
+            .push(entry.id.clone());
         self.by_namespace
-            .get(&(current.namespace.clone(), full.to_string()))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn in_root(&self, current: &RegistryEntry, full: &str) -> Vec<ModelId> {
-        let Some(current_root) = &current.root else {
-            return Vec::new();
-        };
-        self.by_root
-            .get(&(current_root.id, full.to_string()))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn suffix(&self, full: &str) -> Vec<ModelId> {
-        self.by_suffix.get(full).cloned().unwrap_or_default()
-    }
-
-    /// Turn a candidate set into a resolution. Zero candidates means "no
-    /// match at this level" (continue); one means success; more than one is
-    /// an ambiguity that must fail.
-    fn unique(&self, mut candidates: Vec<ModelId>) -> Option<Resolution> {
-        candidates.sort();
-        candidates.dedup();
-        match candidates.len() {
-            0 => None,
-            1 => Some(Resolution::Model(candidates.pop().expect("one candidate"))),
-            _ => Some(Resolution::Ambiguous(candidates)),
+            .entry((
+                Namespace::new(key(entry.namespace.as_str())),
+                key(&entry.id.local_name()),
+            ))
+            .or_default()
+            .push(entry.id.clone());
+        if let Some(root) = &entry.root {
+            self.by_root
+                .entry((root.id, key(&root.relative_path.join("."))))
+                .or_default()
+                .push(entry.id.clone());
         }
+        // `logical == name` and `logical.ends_with(".{name}")` both mean
+        // `name` is a dotted suffix of the logical name.
+        self.by_suffix
+            .entry(logical.clone())
+            .or_default()
+            .push(entry.id.clone());
+        for (position, _) in logical.match_indices('.') {
+            self.by_suffix
+                .entry(logical[position + 1..].to_string())
+                .or_default()
+                .push(entry.id.clone());
+        }
+    }
+
+    fn lookup(
+        &self,
+        current: Option<&RegistryEntry>,
+        full: &str,
+        key: impl Fn(&str) -> String,
+    ) -> Option<Resolution> {
+        let found =
+            |candidates: Option<&Vec<ModelId>>| unique(candidates.cloned().unwrap_or_default());
+        found(self.by_logical.get(full))
+            .or_else(|| {
+                let namespace = Namespace::new(key(current?.namespace.as_str()));
+                found(self.by_namespace.get(&(namespace, full.to_string())))
+            })
+            .or_else(|| {
+                let root = current?.root.as_ref()?.id;
+                found(self.by_root.get(&(root, full.to_string())))
+            })
+            .or_else(|| found(self.by_suffix.get(full)))
+    }
+}
+
+/// Turn a candidate set into a resolution. Zero candidates means "no
+/// match at this level" (continue); one means success; more than one is
+/// an ambiguity that must fail.
+fn unique(mut candidates: Vec<ModelId>) -> Option<Resolution> {
+    candidates.sort();
+    candidates.dedup();
+    match candidates.len() {
+        0 => None,
+        1 => Some(Resolution::Model(candidates.pop().expect("one candidate"))),
+        _ => Some(Resolution::Ambiguous(candidates)),
     }
 }
 
@@ -263,6 +264,19 @@ mod tests {
                 assert_eq!(candidates.len(), 2);
             }
             other => panic!("expected ambiguity, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_name_in_another_case_is_the_same_model() {
+        let resolver = resolver(&["assay.raw", "assay.results"]);
+        let current = entry("assay.results");
+        for written in ["ASSAY.RAW", "Assay.raw", "Raw"] {
+            assert_eq!(
+                resolver.resolve(&current, &relation(written)),
+                Resolution::Model(ModelId::parse("assay.raw").unwrap()),
+                "{written}"
+            );
         }
     }
 

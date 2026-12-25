@@ -37,7 +37,10 @@ The analyzer handles:
 - qualified and unqualified columns;
 - table aliases and `USING` joins (using columns exposed once);
 - `SELECT *` and `alias.*` expansion from known input schemas;
-- CTEs and derived subqueries;
+- CTEs and derived subqueries, with their column lists (`t(id, name)`),
+  and correlated and lateral subqueries;
+- the query's own output names in later expressions;
+- `* EXCLUDE`, `* EXCEPT`, `* REPLACE` and `* RENAME`;
 - set operations (positional merge, column-count validation);
 - predicates, `GROUP BY` and `HAVING` (validated for unknown columns).
 
@@ -107,10 +110,13 @@ nullable = false
 The key is the model's full name in quotes (`"assay.results"`), or the same with
 underscores for the dots (`assay_results`). A key that names no model is an
 error, so a contract is never ignored in silence.
-Two sections for one model are an error too.
+Two sections for one model are an error too, and so are a misspelt setting and an
+unknown type. A type that a contract cannot compare, such as `uuid`, is a warning.
 Contracts validate the inferred output schema: missing columns, type
 mismatches and `nullable = false` violations. Violations are errors when
-`enforced = true`, warnings otherwise. A contract whose input schema is unknown
+`enforced = true`, warnings otherwise. Names match whatever their case. Where the
+SQL does not tell whether a `nullable = false` column can be NULL, an enforced
+contract adds a not-null test for it. A contract whose input schema is unknown
 produces a "cannot be fully validated" diagnostic rather than a false failure.
 
 ## Splitting `phlo.toml`

@@ -28,8 +28,8 @@ use crate::failure::{
     classify_adapter_error, timeout_failure, Attempt, Failure, FailureCategory, RetryPolicy,
 };
 use crate::plan::{
-    Plan, PlanAction, PlanOptions, PlanReason, PlanSelection, PlannedModel, PlannedSeed, Planner,
-    ReasonKind,
+    Membership, Plan, PlanAction, PlanOptions, PlanReason, PlanSelection, PlannedModel,
+    PlannedSeed, Planner, ReasonKind,
 };
 use crate::source_state::{adapter_default_schema, relation_for_source, seed_relation};
 use crate::state::{
@@ -602,6 +602,20 @@ impl Runner {
                 }
             }
         }
+        // Failed models are asked for as the run asked for them. What it did
+        // not ask for itself comes along as a dependency.
+        let mut plan_options = PlanOptions::default();
+        if let Some(manifest) = stored.plan.filter(|_| !failed_ids.is_empty()) {
+            if manifest.options != plan_options {
+                plan_options = manifest.options;
+                select_ids.retain(|id| {
+                    !manifest
+                        .models
+                        .iter()
+                        .any(|model| model.dependency && model.id == id.logical_name())
+                });
+            }
+        }
         let selection = Selection::of(compilation, &select_ids);
         let planner = Planner::new(self.adapter.clone(), self.state.clone());
         let mut plan = planner
@@ -609,7 +623,7 @@ impl Runner {
                 compilation,
                 &selection,
                 options.environment.clone(),
-                &PlanOptions::default(),
+                &plan_options,
             )
             .await?;
 
@@ -669,9 +683,11 @@ impl Runner {
         prior: &PriorRun,
         options: &RunOptions,
     ) -> Result<Plan, EngineError> {
+        // Dependencies come along by themselves, without the run's options.
         let ids = manifest
             .models
             .iter()
+            .filter(|model| !model.dependency)
             .map(|model| ModelId::parse(&model.id))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| EngineError::InvalidPlan(error.to_string()))?;
@@ -681,7 +697,7 @@ impl Runner {
                 compilation,
                 &selection,
                 options.environment.clone(),
-                &PlanOptions::default(),
+                &manifest.options,
             )
             .await?;
 
@@ -1880,10 +1896,21 @@ impl Runner {
                                     continue;
                                 }
                             }
+                            // One partition does not make the table whole; a
+                            // table that was whole at this version stays so.
+                            let one_partition = plan_info.get(&id).is_some_and(|planned| {
+                                planned.partition.is_some()
+                                    && !(planned.exists
+                                        && planned.current_version.as_ref()
+                                            == Some(&model.version.hash))
+                            });
                             state.record_materialized(&MaterializedRecord {
                                 model_id: result.model.clone(),
                                 environment: options.environment.clone(),
-                                version: model.version.clone(),
+                                version: match one_partition {
+                                    true => model.version.clone().partial(),
+                                    false => model.version.clone(),
+                                },
                                 detail: Some(model.version_detail.clone()),
                                 target: result.target.clone(),
                                 incremental_strategy: model
@@ -2467,6 +2494,7 @@ impl StoredPlan {
         Self {
             plan_id: plan.id.clone(),
             environment: environment.clone(),
+            options: plan.options.clone(),
             models: plan
                 .models
                 .iter()
@@ -2477,6 +2505,7 @@ impl StoredPlan {
                     desired_version: model.desired_version.clone(),
                     full_rebuild: model.full_rebuild,
                     watermark: model.watermark.clone(),
+                    dependency: model.membership == Membership::Dependency,
                 })
                 .collect(),
             seeds: plan

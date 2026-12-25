@@ -1391,6 +1391,7 @@ mod tests {
                 failed_count: 0,
             },
             StoredPlan {
+                options: Default::default(),
                 plan_id: "plan".to_string(),
                 environment: environment.map(str::to_string),
                 models: Vec::new(),
