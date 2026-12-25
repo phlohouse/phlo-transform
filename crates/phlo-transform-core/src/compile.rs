@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use phlo_transform_sql::{
-    extract_file_reads, extract_relations, parse_statements, Dialect, DirectiveIssueKind,
-    Materialization, RelationName,
+    extract_file_reads, extract_relations, parse_statements, parse_test_directives, Dialect,
+    DirectiveIssue, DirectiveIssueKind, Materialization, RelationName,
 };
 use sqlparser::ast::{Query, Statement};
 
@@ -57,17 +57,19 @@ pub fn compile_with_options(
     let mut lowered: Vec<LoweredModel> = Vec::with_capacity(project.models.len());
     for model in &project.models {
         let path = model_path(&model.origin);
-        emit_directive_diagnostics(model, path.as_deref(), &mut diagnostics);
+        diagnostics.extend(
+            directive_diagnostics(&model.directives.issues, path.as_deref())
+                .map(|problem| problem.of_models([&model.id])),
+        );
         let pinned_id = lower_pinned_id(model, path.as_deref(), &mut diagnostics);
 
         let statements = match parse_dialect(&model.sql) {
             Ok(statements) => statements,
             Err(error) => {
-                diagnostics.push(parse_diagnostic(
-                    &error,
-                    path.as_deref(),
-                    "could not parse model SQL",
-                ));
+                diagnostics.push(
+                    parse_diagnostic(&error, path.as_deref(), "could not parse model SQL")
+                        .of_models([&model.id]),
+                );
                 Vec::new()
             }
         };
@@ -107,7 +109,8 @@ pub fn compile_with_options(
         let mut diagnostic = Diagnostic::error(
             codes::PROJECT_DUPLICATE_MODEL,
             format!("duplicate model id `{}`", group[0].model.id.logical_name()),
-        );
+        )
+        .of_models([&group[0].model.id]);
         for model in group {
             if let Some(path) = &model.path {
                 diagnostic.labels.push(path.clone());
@@ -157,11 +160,10 @@ pub fn compile_with_options(
                 Resolution::Model(id) => dependencies.push(Dependency::Model(id)),
                 Resolution::External(source) => dependencies.push(Dependency::Source(source)),
                 Resolution::Ambiguous(candidates) => {
-                    diagnostics.push(ambiguous_diagnostic(
-                        entry.path.as_deref(),
-                        &relation,
-                        &candidates,
-                    ));
+                    diagnostics.push(
+                        ambiguous_diagnostic(entry.path.as_deref(), &relation, &candidates)
+                            .of_models([&entry.model.id]),
+                    );
                 }
             }
         }
@@ -190,6 +192,7 @@ pub fn compile_with_options(
                                 ),
                                 CrossWorkflowPolicy::Error => diagnostics.push(
                                     Diagnostic::error(codes::DEPENDENCIES_CROSS_WORKFLOW, message)
+                                        .of_models([&entry.model.id])
                                         .with_path(entry.path.clone().unwrap_or_default()),
                                 ),
                             }
@@ -295,91 +298,99 @@ pub fn compile_with_options(
         diagnostics,
     );
 
-    if let Some(cycle) = compilation.graph.cycle() {
-        let path = cycle
+    let cycles = compilation.graph.cycles();
+    for (models, path) in &cycles {
+        let path = path
             .iter()
             .map(|id| id.logical_name())
             .collect::<Vec<_>>()
             .join(" -> ");
         compilation.diagnostics.push(
             Diagnostic::error(codes::GRAPH_CYCLE, "transformation cycle detected")
+                .of_models(models)
                 .with_labels([path])
                 .with_help("break the cycle by removing one of the references"),
         );
     }
 
-    // Type, column and lineage analysis in dependency order. A cyclic graph is
-    // already an error, so analysis is skipped in that case.
-    if let Some(order) = compilation.topological_order() {
-        let mut model_schemas: BTreeMap<ModelId, ModelSchema> = BTreeMap::new();
-        let mut model_versions: ModelVersions = BTreeMap::new();
-        let mut generated_tests: Vec<CompiledTest> = Vec::new();
-        for id in order {
-            let Some(lowered) = lowered_by_id.get(&id).copied() else {
-                continue;
-            };
-            let entry = entry_for(lowered);
-            let analyzer = Analyzer::new(&resolver, &model_schemas, &provider);
-            let analysis = analyzer.analyze(&entry, &lowered.statements, &id);
-            let assertions = assertions_for(lowered.model, &analysis.schema);
+    // Type, column and lineage analysis in dependency order. Models in a cycle
+    // have no such order: they, and what builds on them, are not analysed.
+    let order = compilation.graph.order_outside_cycles();
+    let mut model_schemas: BTreeMap<ModelId, ModelSchema> = BTreeMap::new();
+    let mut model_versions: ModelVersions = BTreeMap::new();
+    let mut generated_tests: Vec<CompiledTest> = Vec::new();
+    for id in order {
+        let Some(lowered) = lowered_by_id.get(&id).copied() else {
+            continue;
+        };
+        let entry = entry_for(lowered);
+        let analyzer = Analyzer::new(&resolver, &model_schemas, &provider);
+        let analysis = analyzer.analyze(&entry, &lowered.statements, &id);
+        let assertions = assertions_for(lowered.model, &analysis.schema);
 
-            if let Some(contract) = &lowered.model.contract {
-                validate_contract(
-                    &id,
-                    &analysis.schema,
-                    contract,
-                    &mut compilation.diagnostics,
-                );
-            }
-            // Assertions on ephemeral models test the expanded query — the
-            // model is never materialised, so its physical target does not
-            // exist. Expansion failures already raised diagnostics above.
-            let (is_ephemeral, target_sql) = compilation
-                .model(&id)
-                .map(|model| {
-                    (
-                        model.config.materialization == Materialization::Ephemeral,
-                        model.target.sql(),
-                    )
-                })
-                .unwrap_or((false, String::new()));
-            let subject = if is_ephemeral {
-                expansion
-                    .expand(&id, &mut compilation.diagnostics)
-                    .map(|query| format!("({query}) AS {}", quote_ident(id.last_segment())))
-            } else {
-                Some(target_sql)
-            };
-            if let Some(subject) = subject {
-                generated_tests.extend(generate_tests(&id, &assertions, &subject));
-            }
-
-            // Compute the content-addressed version from upstream versions.
-            let inputs = match compilation.model(&id) {
-                Some(model) => {
-                    version_inputs(lowered, model, &assertions, source_states, &model_versions)
-                }
-                None => VersionInputs::default(),
-            };
-            let detail = VersionDetail {
-                dependencies: inputs.dependencies.iter().cloned().collect(),
-                sources: inputs.sources.iter().cloned().collect(),
-            };
-            let version = model_version(&inputs);
-            model_versions.insert(id.clone(), version.clone());
-
-            if let Some(position) = compilation.model_position(&id) {
-                compilation.models[position].schema = analysis.schema.clone();
-                compilation.models[position].limitations = analysis.limitations;
-                compilation.models[position].assertions = assertions;
-                compilation.models[position].version = version;
-                compilation.models[position].version_detail = detail;
-            }
-            compilation.diagnostics.extend(analysis.diagnostics);
-            model_schemas.insert(id, analysis.schema);
+        if let Some(contract) = &lowered.model.contract {
+            validate_contract(
+                &id,
+                &analysis.schema,
+                contract,
+                &mut compilation.diagnostics,
+            );
         }
-        compilation.add_generated_tests(generated_tests);
+        // Assertions on ephemeral models test the expanded query — the
+        // model is never materialised, so its physical target does not
+        // exist. Expansion failures already raised diagnostics above.
+        let (is_ephemeral, target_sql) = compilation
+            .model(&id)
+            .map(|model| {
+                (
+                    model.config.materialization == Materialization::Ephemeral,
+                    model.target.sql(),
+                )
+            })
+            .unwrap_or((false, String::new()));
+        let subject = if is_ephemeral {
+            expansion
+                .expand(&id, &mut compilation.diagnostics)
+                .map(|query| format!("({query}) AS {}", quote_ident(id.last_segment())))
+        } else {
+            Some(target_sql)
+        };
+        if let Some(subject) = subject {
+            generated_tests.extend(generate_tests(&id, &assertions, &subject));
+        }
+
+        // Compute the content-addressed version from upstream versions.
+        let inputs = match compilation.model(&id) {
+            Some(model) => {
+                version_inputs(lowered, model, &assertions, source_states, &model_versions)
+            }
+            None => VersionInputs::default(),
+        };
+        let detail = VersionDetail {
+            dependencies: inputs.dependencies.iter().cloned().collect(),
+            sources: inputs.sources.iter().cloned().collect(),
+        };
+        let version = model_version(&inputs);
+        model_versions.insert(id.clone(), version.clone());
+
+        if let Some(position) = compilation.model_position(&id) {
+            compilation.models[position].schema = analysis.schema.clone();
+            compilation.models[position].limitations = analysis.limitations;
+            compilation.models[position].assertions = assertions;
+            compilation.models[position].version = version;
+            compilation.models[position].version_detail = detail;
+        }
+        compilation.diagnostics.extend(
+            analysis
+                .diagnostics
+                .into_iter()
+                .map(|problem| problem.of_models([&id])),
+        );
+        model_schemas.insert(id, analysis.schema);
     }
+    compilation.add_generated_tests(generated_tests);
+
+    compilation.broken = broken_models(&compilation);
 
     // The canonical lineage graph is built once, after analysis has filled
     // in schemas, versions and generated tests. Every downstream consumer —
@@ -388,6 +399,51 @@ pub fn compile_with_options(
     compilation.lineage = crate::lineage::LineageGraph::build(&compilation);
 
     compilation
+}
+
+/// The models that cannot be built as they are written, each with the reason.
+fn broken_models(compilation: &Compilation) -> BTreeMap<ModelId, String> {
+    let mut broken: BTreeMap<ModelId, String> = BTreeMap::new();
+    for problem in compilation.errors() {
+        for id in problem
+            .models
+            .iter()
+            .filter_map(|name| ModelId::parse(name).ok())
+        {
+            broken.entry(id).or_insert_with(|| problem.explained());
+        }
+    }
+    // Without an order there is no version to build either.
+    let ordered: BTreeSet<ModelId> = compilation
+        .graph
+        .order_outside_cycles()
+        .into_iter()
+        .collect();
+    for model in &compilation.models {
+        if !ordered.contains(&model.id) {
+            broken
+                .entry(model.id.clone())
+                .or_insert_with(|| "it builds on models that form a cycle".to_string());
+        }
+    }
+    // The SQL of an ephemeral model is a part of the models that read it.
+    let mut waiting: Vec<ModelId> = broken.keys().cloned().collect();
+    while let Some(id) = waiting.pop() {
+        let inlined = compilation
+            .model(&id)
+            .is_some_and(|model| model.config.materialization == Materialization::Ephemeral);
+        if !inlined {
+            continue;
+        }
+        let reason = format!("its SQL includes `{}`: {}", id.logical_name(), broken[&id]);
+        for reader in compilation.dependents(&id) {
+            if !broken.contains_key(&reader) {
+                broken.insert(reader.clone(), reason.clone());
+                waiting.push(reader);
+            }
+        }
+    }
+    broken
 }
 
 /// Assemble the version inputs for a model.
@@ -552,6 +608,7 @@ fn validate_contract(
                 codes::TYPE_CONTRACT,
                 "contract could not be fully validated because the schema is unknown",
             )
+            .of_models([id])
             .with_path(id.logical_name()),
         );
     }
@@ -561,7 +618,7 @@ fn validate_contract(
             Severity::Error => Diagnostic::error(codes::TYPE_CONTRACT, message),
             _ => Diagnostic::warning(codes::TYPE_CONTRACT, message),
         };
-        diagnostics.push(diagnostic.with_path(id.logical_name()));
+        diagnostics.push(diagnostic.of_models([id]).with_path(id.logical_name()));
     };
 
     for column in &contract.columns {
@@ -611,6 +668,7 @@ fn generate_tests(id: &ModelId, assertions: &[Assertion], subject: &str) -> Vec<
                 targets: vec![id.clone()],
                 sources: Vec::new(),
                 generated: true,
+                warns: false,
             }
         })
         .collect()
@@ -728,7 +786,8 @@ impl<'a> Expansion<'a> {
                         "ephemeral model `{}` must be a single query to be inlined",
                         id.logical_name()
                     ),
-                );
+                )
+                .of_models([id]);
                 if let Some(path) = &lowered.path {
                     diagnostic.labels.push(path.clone());
                 }
@@ -800,7 +859,8 @@ fn detect_target_collisions(
             let mut diagnostic = Diagnostic::error(
                 codes::PROJECT_TARGET_COLLISION,
                 format!("multiple models target the relation `{}`", target.display()),
-            );
+            )
+            .of_models(models.iter().map(|model| &model.model.id));
             for model in models {
                 diagnostic.labels.push(format!(
                     "{} ({})",
@@ -823,6 +883,8 @@ fn compile_tests(
     let mut tests = Vec::with_capacity(project.tests.len());
     for test in &project.tests {
         let path = model_path(&test.origin);
+        let directives = parse_test_directives(&test.sql);
+        diagnostics.extend(directive_diagnostics(&directives.issues, path.as_deref()));
         let mut statements = match parse_dialect(&test.sql) {
             Ok(statements) => statements,
             Err(error) => {
@@ -884,6 +946,7 @@ fn compile_tests(
             targets: model_targets.into_iter().collect(),
             sources: sources.into_iter().collect(),
             generated: false,
+            warns: directives.warns,
         });
     }
     tests.sort_by(|left, right| left.id.cmp(&right.id));
@@ -945,12 +1008,11 @@ fn split_parser_location(message: &str) -> (String, Option<(usize, usize)>) {
     (stripped.trim_end().to_string(), Some((line, column)))
 }
 
-fn emit_directive_diagnostics(
-    model: &SemanticModel,
-    path: Option<&str>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    for issue in &model.directives.issues {
+fn directive_diagnostics<'a>(
+    issues: &'a [DirectiveIssue],
+    path: Option<&'a str>,
+) -> impl Iterator<Item = Diagnostic> + 'a {
+    issues.iter().map(move |issue| {
         let (severity, code, message) = match issue.kind {
             DirectiveIssueKind::MissingValue => (
                 Severity::Error,
@@ -986,8 +1048,8 @@ fn emit_directive_diagnostics(
         if let Some(path) = path {
             diagnostic = diagnostic.with_path(format!("{path}:{}", issue.line));
         }
-        diagnostics.push(diagnostic);
-    }
+        diagnostic
+    })
 }
 
 fn lower_pinned_id(
@@ -1010,7 +1072,8 @@ fn lower_pinned_id(
             let mut diagnostic = Diagnostic::error(
                 codes::PROJECT_INVALID_MODEL_ID,
                 format!("invalid pinned model id `{raw}`: {error}"),
-            );
+            )
+            .of_models([&model.id]);
             if let Some(path) = path {
                 diagnostic = diagnostic.with_path(path.to_string());
             }

@@ -5,7 +5,7 @@
 //! "what depends on this". The graph supports deterministic topological
 //! ordering and concrete cycle-path reporting.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::Direction;
@@ -191,10 +191,17 @@ impl TransformGraph {
 
     /// Topological model order with dependencies before dependents.
     ///
-    /// Returns `None` when the model graph contains a cycle. The order is
-    /// deterministic: among ready models the lexicographically smallest is
-    /// chosen first.
+    /// Returns `None` when the model graph contains a cycle.
     pub fn topological_order(&self) -> Option<Vec<ModelId>> {
+        let order = self.order_outside_cycles();
+        (order.len() == self.model_ids().len()).then_some(order)
+    }
+
+    /// Topological order of the models that are in no cycle and build on none.
+    ///
+    /// The order is deterministic: among ready models the lexicographically
+    /// smallest is chosen first.
+    pub fn order_outside_cycles(&self) -> Vec<ModelId> {
         let (mut remaining, dependents) = self.model_edges();
         let mut ready: BTreeSet<ModelId> = remaining
             .iter()
@@ -215,69 +222,51 @@ impl TransformGraph {
                 }
             }
         }
-
-        if order.len() == remaining.len() {
-            Some(order)
-        } else {
-            None
-        }
+        order
     }
 
-    /// Return a concrete cycle path, if the graph contains one.
-    ///
-    /// Example: `[assay.a, assay.b, assay.a]`.
-    pub fn cycle(&self) -> Option<Vec<ModelId>> {
-        #[derive(Clone, Copy, PartialEq)]
-        enum Color {
-            White,
-            Grey,
-            Black,
-        }
+    /// The groups of models that build on each other, each with one path
+    /// around it, such as `[assay.a, assay.b, assay.a]`.
+    pub fn cycles(&self) -> Vec<(BTreeSet<ModelId>, Vec<ModelId>)> {
+        let mut cycles: Vec<_> = petgraph::algo::tarjan_scc(&self.graph)
+            .into_iter()
+            .map(|group| {
+                group
+                    .into_iter()
+                    .filter_map(|index| match &self.graph[index] {
+                        GraphNode::Model(id) => Some(id.clone()),
+                        GraphNode::Source(_) => None,
+                    })
+                    .collect::<BTreeSet<ModelId>>()
+            })
+            .filter_map(|group| {
+                let path = self.path_around(&group)?;
+                Some((group, path))
+            })
+            .collect();
+        cycles.sort();
+        cycles
+    }
 
-        fn visit(
-            graph: &TransformGraph,
-            node: &ModelId,
-            colors: &mut BTreeMap<ModelId, Color>,
-            stack: &mut Vec<ModelId>,
-        ) -> Option<Vec<ModelId>> {
-            colors.insert(node.clone(), Color::Grey);
-            stack.push(node.clone());
-
-            for dependency in graph.dependencies(node) {
-                let Dependency::Model(dependency_id) = dependency else {
+    /// The shortest way from the first model of `group` back to itself.
+    fn path_around(&self, group: &BTreeSet<ModelId>) -> Option<Vec<ModelId>> {
+        let first = group.first()?;
+        let mut seen: BTreeSet<ModelId> = BTreeSet::new();
+        let mut paths = VecDeque::from([vec![first.clone()]]);
+        while let Some(path) = paths.pop_front() {
+            for dependency in self.dependencies(path.last()?) {
+                let Dependency::Model(id) = dependency else {
                     continue;
                 };
-                match colors.get(&dependency_id).copied().unwrap_or(Color::White) {
-                    Color::Grey => {
-                        let start = stack
-                            .iter()
-                            .position(|candidate| candidate == &dependency_id)
-                            .expect("grey node is on the stack");
-                        let mut cycle = stack[start..].to_vec();
-                        cycle.push(dependency_id);
-                        return Some(cycle);
-                    }
-                    Color::White => {
-                        if let Some(cycle) = visit(graph, &dependency_id, colors, stack) {
-                            return Some(cycle);
-                        }
-                    }
-                    Color::Black => {}
+                if !group.contains(&id) || (id != *first && !seen.insert(id.clone())) {
+                    continue;
                 }
-            }
-
-            stack.pop();
-            colors.insert(node.clone(), Color::Black);
-            None
-        }
-
-        let mut colors: BTreeMap<ModelId, Color> = BTreeMap::new();
-        let mut stack: Vec<ModelId> = Vec::new();
-        for id in self.model_ids() {
-            if colors.get(&id).copied().unwrap_or(Color::White) == Color::White {
-                if let Some(cycle) = visit(self, &id, &mut colors, &mut stack) {
-                    return Some(cycle);
+                let mut longer = path.clone();
+                longer.push(id.clone());
+                if id == *first {
+                    return Some(longer);
                 }
+                paths.push_back(longer);
             }
         }
         None
@@ -356,12 +345,9 @@ mod tests {
         ];
         let graph = TransformGraph::build(&models);
         assert!(graph.topological_order().is_none());
-        let cycle: Vec<String> = graph
-            .cycle()
-            .unwrap()
-            .into_iter()
-            .map(|id| id.logical_name())
-            .collect();
+        let cycles = graph.cycles();
+        assert_eq!(cycles.len(), 1);
+        let cycle: Vec<String> = cycles[0].1.iter().map(|id| id.logical_name()).collect();
         assert_eq!(cycle.first(), cycle.last());
         assert_eq!(cycle.len(), 4);
     }

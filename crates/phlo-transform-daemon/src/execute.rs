@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use phlo_transform_core::{resolve_selection, Compilation, SelectorSet};
+use phlo_transform_core::{resolve_selection, Compilation, ModelId, SelectorSet};
 use phlo_transform_engine::{
     base_ref_for, bind_run_reference, cleanup_candidate, evaluate_promotion, execute_tests,
     find_unique_run, persist_promotion, promote, ArtifactWriter, EngineError, EnvironmentMode,
@@ -284,34 +284,33 @@ async fn op_test(
         }
         None => service.snapshot(),
     };
-    // Same rule as the CLI: a test runs when every model it reads is
-    // selected; tests that only read sources run under unrestricted
-    // selection.
-    let members: Option<std::collections::BTreeSet<String>> = if params.selectors.is_empty() {
+    let problems: Vec<_> = compilation.workspace_errors().cloned().collect();
+    if !problems.is_empty() {
+        return Err(resolution_error(EngineError::Compilation(problems)));
+    }
+    // Same rule as the CLI: the tests of a run over the same models.
+    let members: Option<std::collections::BTreeSet<ModelId>> = if params.selectors.is_empty() {
         None
     } else {
         let set = SelectorSet::parse(&params.selectors, &[], &[], false, false)
             .map_err(|error| op_error("API006", error.to_string()))?;
         let selection = resolve_selection(&compilation, &set, None)
             .map_err(|error| op_error("API006", error.to_string()))?;
-        Some(
-            selection
-                .members
-                .iter()
-                .map(|member| member.id.clone())
-                .collect(),
-        )
+        Some(selection.ids().into_iter().collect())
     };
     let results = execute_tests(
         adapter.as_ref(),
-        &compilation.tests,
+        &compilation,
         members.as_ref(),
         &ops.cancel_handle(id),
     )
     .await;
-    let failed = results
-        .iter()
-        .any(|outcome| outcome.status == ExecutionStatus::Failed);
+    let failed = results.iter().any(|outcome| {
+        !matches!(
+            outcome.status,
+            ExecutionStatus::Passed | ExecutionStatus::Warned
+        )
+    });
     Ok(json!({ "tests": results, "failed": failed }))
 }
 

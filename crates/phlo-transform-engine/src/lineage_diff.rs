@@ -148,7 +148,7 @@ impl LineageDiffContext {
         tree: &CheckedTree,
         label: &str,
     ) -> Result<Compilation, EngineError> {
-        compile_for_catalog(
+        let compiled = compile_for_catalog(
             &tree.workspace,
             self.catalog.as_deref(),
             self.adapter.as_deref(),
@@ -167,7 +167,16 @@ impl LineageDiffContext {
                 diagnostics,
             },
             other => other,
-        })
+        })?;
+        // Half a graph would show the broken models as removed.
+        if !compiled.is_ok() {
+            return Err(EngineError::FailedDiagnostics {
+                label: label.to_string(),
+                problem: "does not compile cleanly",
+                diagnostics: compiled.diagnostics,
+            });
+        }
+        Ok(compiled)
     }
 
     /// The candidate's definitional identity: the canonical graph's

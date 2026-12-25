@@ -6,6 +6,8 @@
 
 use serde::Serialize;
 
+use crate::identity::ModelId;
+
 /// Stable diagnostic codes. Treat these as public API.
 pub mod codes {
     pub const PROJECT_WORKSPACE_NOT_FOUND: &str = "PROJECT001";
@@ -69,6 +71,10 @@ pub struct Diagnostic {
     pub code: String,
     pub severity: Severity,
     pub message: String,
+    /// The models that this is a problem of. An error of no model in
+    /// particular is one of the whole workspace.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,12 +105,19 @@ impl Diagnostic {
             code: code.into(),
             severity,
             message: message.into(),
+            models: Vec::new(),
             path: None,
             line: None,
             column: None,
             labels: Vec::new(),
             help: None,
         }
+    }
+
+    /// Say which models this is a problem of.
+    pub fn of_models<'a>(mut self, models: impl IntoIterator<Item = &'a ModelId>) -> Self {
+        self.models = models.into_iter().map(ModelId::logical_name).collect();
+        self
     }
 
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
@@ -131,6 +144,19 @@ impl Diagnostic {
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
+    }
+
+    /// The message with its place and what it names, on one line.
+    pub fn explained(&self) -> String {
+        let mut text = self.message.clone();
+        if !self.labels.is_empty() {
+            text.push_str(&format!(" ({})", self.labels.join(", ")));
+        }
+        match (&self.path, self.line) {
+            (Some(path), Some(line)) => format!("{path}:{line}: {text}"),
+            (Some(path), None) => format!("{path}: {text}"),
+            (None, _) => text,
+        }
     }
 
     /// Render in the compact form used by the CLI:

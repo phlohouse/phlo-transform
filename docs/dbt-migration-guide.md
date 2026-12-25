@@ -288,7 +288,7 @@ production path (branches, Write-Audit-Publish, promotion, data diffs — see
 | `translate --verify` exits 1 after writing | REVIEW models with residual Jinja — expected; `check` tells you which files |
 | `error: refusing to overwrite N existing file(s)` | pass `--overwrite`, or use a fresh `--out` |
 | `error: '.' does not look like a dbt project` | run with `-r` pointing at the directory containing `dbt_project.yml` |
-| `plan` shows `UNKNOWN` / "blocked by compilation errors" | fix the files `check` reports; nothing executes while blocked |
+| `plan` shows `UNKNOWN` / "blocked by compilation errors" | fix the files `check` reports; a run with `--select` of models that do not need them still works |
 | `inspect` shows `status: changed` right after a run | offline compilation can infer different types than the catalogue-enriched run; pass `--adapter`/`--duckdb-path` for accurate state |
 | incremental model rebuilt fully | strategy/key changed or first bootstrap — `plan` prints `full rebuild required` with the reason |
 

@@ -107,6 +107,7 @@ existing files unless `--overwrite` is passed. The manifest lands at
 | `models: <proj>: +materialized` | `default_materialization` in `phlo.toml` |
 | `{% macro generate_schema_name(custom_schema_name, node) %}` overrides | evaluated statically: its `{% set %}`/`{% if/elif/else %}` chain is run for every `(resource_type, schema)` case the project exercises (`node.resource_type`, `custom_schema_name [is] none`, `target.name`, `target.schema`, `| trim/lower/upper`); when the macro references `target.name` and `profiles.yml` declares multiple outputs, every output is evaluated and all must agree — a Phlo workspace is not dbt-target-specific. CLEAN only when every case resolves to the schema Phlo already emits; a diverging or unprovable case is REVIEW and names the target |
 | singular tests | `tests/**/*.sql` (same layout) |
+| `severity: warn` on a test, or in its `config:` | the generated or translated test gets a `-- @warn` header; `not_null` then becomes a test file instead of `@not-null` |
 | sources | resolved to physical relations; metadata in the manifest |
 
 ## Classification

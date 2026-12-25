@@ -768,6 +768,7 @@ fn parse_status(value: &str) -> ExecutionStatus {
     match value {
         "passed" => ExecutionStatus::Passed,
         "failed" => ExecutionStatus::Failed,
+        "warned" => ExecutionStatus::Warned,
         "skipped" => ExecutionStatus::Skipped,
         "cached" => ExecutionStatus::Cached,
         "blocked" => ExecutionStatus::Blocked,

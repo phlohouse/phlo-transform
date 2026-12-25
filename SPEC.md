@@ -289,7 +289,7 @@ Default transform-root conventions:
 Additional paths may be configured:
 
 ```toml
-[transforms]
+[transform.discovery]
 include = [
     "domains/*/transforms/**"
 ]
@@ -446,15 +446,7 @@ If no workspace model produces `raw_lims.samples`, the compiler checks the targe
 source://raw_lims/samples
 ```
 
-Users may optionally enrich sources:
-
-```toml
-[source."raw_lims.samples"]
-owner = "Analytical Development"
-freshness = "24h"
-```
-
-Source declarations are not mandatory merely to use the source.
+A source is not declared to be used, and there is nothing to configure on one.
 
 ---
 
@@ -486,12 +478,6 @@ default_materialization = "view"
 default_catalog = "phlo"
 default_schema = "analytics"
 
-[transform.execution]
-max_concurrency = 8
-
-[transform.state]
-enabled = true
-
 [transform.discovery]
 include = [
     "transforms/**",
@@ -500,7 +486,7 @@ include = [
 ```
 
 A setting that the engine does not have is refused, with its file and the settings
-there are; `execution` and `state` above are not built yet. A section that nothing reads is a warning, since a provider can have
+there are. A section that nothing reads is a warning, since a provider can have
 sections of its own.
 
 ## 17. Folder configuration
@@ -854,26 +840,20 @@ where result < 0
 
 Zero rows means pass. This avoids inventing a complex test DSL.
 
+A test fails the run when it returns rows. A `-- @warn` header makes that a warning: the result is `warned` with its row count, and the run passes. A test that cannot run fails, with the header or without.
+
+```sql
+-- @warn
+select *
+from assay.assay_results
+where result > 1000
+```
+
+A test that reads models runs after them. A test that reads only sources runs before the models that read one of those sources, also through an ephemeral model, and when it fails those models are blocked. It goes with every run that builds such a model, and with a run of the whole workspace.
+
 ## 34. Source freshness
 
-Optional source metadata:
-
-```toml
-[source."lims.samples"]
-freshness = "6h"
-timestamp_column = "loaded_at"
-```
-
-Planner output:
-
-```text
-lims.samples
-  age: 7h 13m
-  required: <6h
-  status: STALE
-```
-
-Policy determines whether stale data warns, blocks or requires explicit override.
+How fresh a source is, is not the engine's question: the tool that loads the source knows when it did. The engine observes the state of a source (§35) and rebuilds the models that read one that changed.
 
 ---
 
@@ -1137,14 +1117,7 @@ BREAKING
 
 ## 50. Schema policy
 
-Workspace policy may define behaviour:
-
-```toml
-[schema]
-allow_nullable_additions = true
-allow_numeric_widening = true
-breaking_changes = "error"
-```
+There is no setting for this. A breaking change blocks a promotion at its `schema` gate, unless the promotion passes `--allow-breaking-schema`.
 
 ## 51. Downstream schema impact
 
@@ -1474,6 +1447,8 @@ E PASS
 ```
 
 With `--fail-fast`, the first unrecoverable failure instead stops new scheduling: dependents of the failure are `blocked`, unrelated not-started work is `cancelled`, and in-flight tasks are aborted. Each attempt runs through a tracked adapter view that reports its in-flight query ids, so abort and per-attempt `--model-timeout` cancel the underlying warehouse query where the adapter supports it (Trino: `DELETE /v1/query/{id}`); adapters that cannot report in-flight queries degrade to dropping the attempt's future.
+
+A model that does not compile, is part of a cycle, or includes such a model as ephemeral SQL cannot be built. It stops every run that needs it, and a run of the whole workspace. A run of other models goes ahead, and its plan and result carry a warning that names the models that cannot be built and the models that read them. `list` gives the reason as the model's `problem`. `check` fails as long as there is one. An error that belongs to no model, such as a test that does not parse, stops every run.
 
 ## 65. Retry behaviour
 
@@ -1974,7 +1949,6 @@ Templating support should be intentionally restricted. Possible supported constr
 ```text
 ref()
 source()
-var()
 simple if
 simple for
 small built-in macro library
@@ -2002,18 +1976,7 @@ Any feature achievable with ordinary SQL should prefer ordinary SQL.
 
 ## 96. Variables
 
-Variables should be used sparingly:
-
-```toml
-[vars]
-site = "oxford"
-```
-
-```sql
-where site = '{{ var("site") }}'
-```
-
-Environment-specific relation names should ideally be handled by catalogue/environment resolution rather than variable interpolation.
+There are no variables. What differs between environments is the catalogue, which the environment decides.
 
 ## 97. Macros
 
@@ -2270,30 +2233,7 @@ Sensitive credential values must never be embedded in model artifacts or logs.
 
 ## 112. Concurrency
 
-```toml
-[transform.execution]
-max_concurrency = 8
-```
-
-The scheduler should respect graph readiness, adapter limits, warehouse limits and optional resource pools.
-
-Future:
-
-```toml
-[resources]
-trino_heavy = 2
-trino_normal = 8
-```
-
-## 113. Resource hints
-
-Later, models may specify:
-
-```sql
--- @resource heavy
-```
-
-This can influence scheduling without exposing warehouse-specific knobs throughout model definitions. Not required for MVP.
+`--jobs` limits how many models build at the same time. The scheduler respects graph readiness and that limit.
 
 ---
 

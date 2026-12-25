@@ -801,3 +801,55 @@ fn dispatch_override_of_fivetran_helper_stays_review() {
     // overridden by dispatch config upstream — its lowering still applies.
     assert_eq!(outcome("fivetran_pass_through"), Classification::Clean);
 }
+
+#[test]
+fn a_dbt_test_that_warns_only_warns_here() {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, contents) in [
+        ("dbt_project.yml", "name: shop\nversion: '1.0'\n"),
+        ("models/orders.sql", "select id, status from raw.orders\n"),
+        (
+            "models/schema.yml",
+            "version: 2
+sources:
+  - name: raw
+    tables:
+      - name: orders
+        columns:
+          - name: id
+            tests: [{unique: {severity: warn}}]
+models:
+  - name: orders
+    columns:
+      - name: id
+        tests: [unique, {not_null: {config: {severity: warn}}}]
+",
+        ),
+        (
+            "tests/no_bad.sql",
+            "{{ config(severity='warn') }}\nselect * from {{ ref('orders') }} where id < 0\n",
+        ),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let translation = translate_project(dir.path()).expect("dbt project loads");
+    let out = tempfile::tempdir().unwrap();
+    phlo_transform_dbt::write_translation(out.path(), &translation).unwrap();
+    let project = phlo_transform_core::load_project(out.path()).unwrap();
+    let list = phlo_transform_core::compile(&project).list_report();
+    let warns: Vec<(&str, bool)> = list
+        .tests
+        .iter()
+        .map(|test| (test.name.as_str(), test.warns))
+        .collect();
+    assert_eq!(warns.len(), 4, "{warns:?}");
+    for (name, warns) in warns {
+        assert_eq!(
+            warns,
+            !name.contains("orders__id__unique") || name.contains("raw"),
+            "{name}"
+        );
+    }
+}

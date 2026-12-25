@@ -9,8 +9,8 @@ from this CLI's JSON reports.
 
 | Command | Fields used |
 | --- | --- |
-| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, owner?, depends_on, sources, incremental?, key?}`, `tests[].{name, targets}`, `sources[].name` |
-| `run --json` | `status`, `run_id`, `plan_id`, `counts`, `models[].{model, duration_ms, query_id}`, `tests[].{test, status, row_count, failure?, sql?}` |
+| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, owner?, depends_on, sources, incremental?, key?, problem?}`, `tests[].{name, targets, sources, warns?}`, `sources[].name`, `diagnostics[].{severity, message, models?, path?, line?}` |
+| `run --json` | `status`, `run_id`, `plan_id`, `counts`, `warnings`, `models[].{model, status, duration_ms, query_id, failure?}`, `tests[].{test, status, row_count, failure?, sql?}` |
 | `test --json` | `tests[].{test, status, row_count, failure?, sql?}` |
 | `capabilities --json` | `version`, `contract`, `adapters[]`, `features[]` |
 | `check --json`, `plan --json`, `lineage --json`, `doctor --json` | Passed through unchanged by `phlo transform <command> --json` |
@@ -22,7 +22,13 @@ what a binary supports. `contract` is bumped only for a breaking change to
 the fields above.
 
 `tests[].sql` is the query that returned violating rows, as it ran. It is only
-present when a test failed that way, so a host can show the rows.
+present when a test returned rows, so a host can show them. The status of a
+`-- @warn` test that returned rows is `warned`.
+
+`models[].problem` is why a model cannot be built. A host leaves such a model,
+and the models that depend on it, out of a run: a run that needs one is refused.
+A diagnostic without `models` is an error of the workspace, which stops every
+run.
 
 These fields are treated as a machine-facing API. Additive fields are safe;
 renames or removals need a coordinated adapter change.
@@ -46,7 +52,10 @@ renames or removals need a coordinated adapter change.
   compares two builds of a model.
 - `owner` (absent when not declared) is the model's `@owner`, or the owner set
   in configuration. The host records it on the asset.
-- Each test whose `targets` include the model becomes a blocking asset check.
+- Each test whose `targets` include the model becomes an asset check. It is
+  blocking, unless the test has `warns`.
+- A test without `targets` reads only sources. It becomes a check of a model
+  that reads one of them.
 - Materialising an asset runs `run --select <model> --json`; a failed model
   or test becomes a failed asset run, never a silent skip.
 

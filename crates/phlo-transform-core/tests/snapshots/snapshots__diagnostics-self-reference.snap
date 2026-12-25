@@ -7,6 +7,9 @@ expression: compilation.diagnostics
     "code": "GRAPH001",
     "severity": "error",
     "message": "transformation cycle detected",
+    "models": [
+      "assay.loop"
+    ],
     "labels": [
       "assay.loop -> assay.loop"
     ],

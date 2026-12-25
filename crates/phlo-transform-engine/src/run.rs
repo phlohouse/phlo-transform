@@ -17,7 +17,8 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio::task::JoinSet;
 
 use phlo_transform_core::{
-    Compilation, IncrementalStrategy, Materialization, ModelId, Relation, Selection,
+    Compilation, CompiledModel, CompiledTest, IncrementalStrategy, Materialization, ModelId,
+    Relation, Selection, SourceId,
 };
 
 use crate::adapter::Adapter;
@@ -29,7 +30,7 @@ use crate::failure::{
 };
 use crate::plan::{
     Membership, Plan, PlanAction, PlanOptions, PlanReason, PlanSelection, PlannedModel,
-    PlannedSeed, Planner, ReasonKind,
+    PlannedSeed, PlannedTest, Planner, ReasonKind,
 };
 use crate::source_state::{adapter_default_schema, relation_for_source, seed_relation};
 use crate::state::{
@@ -129,7 +130,7 @@ pub struct TestResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<Failure>,
     /// The query that returned the violating rows, as it ran, so a host can
-    /// show them. Only set when the test failed by returning rows.
+    /// show them. Only set when the test returned rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sql: Option<String>,
     pub duration_ms: u64,
@@ -140,6 +141,7 @@ pub struct TestResult {
 pub struct RunCounts {
     pub passed: usize,
     pub failed: usize,
+    pub warned: usize,
     pub skipped: usize,
     pub cached: usize,
     pub blocked: usize,
@@ -151,6 +153,7 @@ impl RunCounts {
         match status {
             ExecutionStatus::Passed => self.passed += 1,
             ExecutionStatus::Failed => self.failed += 1,
+            ExecutionStatus::Warned => self.warned += 1,
             ExecutionStatus::Skipped => self.skipped += 1,
             ExecutionStatus::Cached => self.cached += 1,
             ExecutionStatus::Blocked => self.blocked += 1,
@@ -228,7 +231,7 @@ fn partition_predicate(partition: &crate::plan::PartitionRun) -> String {
     )
 }
 
-fn exec_op(model: &phlo_transform_core::CompiledModel, info: Option<&PlannedModel>) -> ExecOp {
+fn exec_op(model: &CompiledModel, info: Option<&PlannedModel>) -> ExecOp {
     match model.config.materialization {
         Materialization::View => ExecOp::View,
         Materialization::Table => ExecOp::Table,
@@ -279,7 +282,7 @@ fn exec_op(model: &phlo_transform_core::CompiledModel, info: Option<&PlannedMode
 /// Build a typed predicate `"col" > CAST('<watermark>' AS <type>)`, optionally
 /// backing the watermark off by a configured overlap.
 fn time_window_predicate(
-    model: &phlo_transform_core::CompiledModel,
+    model: &CompiledModel,
     column: &str,
     watermark: &str,
     overlap_seconds: Option<u64>,
@@ -374,9 +377,7 @@ impl Runner {
         plan: &Plan,
         options: &RunOptions,
     ) -> Result<RunResult, EngineError> {
-        if plan.blocked {
-            return Err(EngineError::Compilation);
-        }
+        plan.check_not_blocked()?;
         if let Some(reason) = plan.staleness(compilation) {
             return Err(EngineError::StalePlan(reason));
         }
@@ -402,9 +403,6 @@ impl Runner {
         run_id_or_prefix: &str,
         options: &RunOptions,
     ) -> Result<RunResult, EngineError> {
-        if !compilation.is_ok() {
-            return Err(EngineError::Compilation);
-        }
         let state = self
             .state
             .clone()
@@ -491,6 +489,7 @@ impl Runner {
         let plan = self
             .resume_plan(compilation, &stored, &manifest, &prior, options)
             .await?;
+        plan.check_not_blocked()?;
         self.execute(
             compilation,
             &plan,
@@ -512,9 +511,6 @@ impl Runner {
         run_id_or_prefix: &str,
         options: &RunOptions,
     ) -> Result<RunResult, EngineError> {
-        if !compilation.is_ok() {
-            return Err(EngineError::Compilation);
-        }
         let state = self
             .state
             .clone()
@@ -602,6 +598,14 @@ impl Runner {
                 }
             }
         }
+        // A test over sources has no model of its own to bring it along.
+        let failed_source_tests: Vec<&CompiledTest> = compilation
+            .tests
+            .iter()
+            .filter(|test| {
+                test.reads_only_sources() && failed_test_ids.contains(&test.id.to_string())
+            })
+            .collect();
         // Failed models are asked for as the run asked for them. What it did
         // not ask for itself comes along as a dependency.
         let mut plan_options = PlanOptions::default();
@@ -626,6 +630,14 @@ impl Runner {
                 &plan_options,
             )
             .await?;
+
+        plan.check_not_blocked()?;
+        for test in failed_source_tests {
+            let test = PlannedTest::of(test);
+            if !plan.tests.iter().any(|planned| planned.id == test.id) {
+                plan.tests.push(test);
+            }
+        }
 
         // Scope the tests to the failed portion: the failed tests
         // themselves, plus tests over models this retry actually executes
@@ -858,7 +870,7 @@ impl Runner {
                 *target_counts.entry(model.target.display()).or_default() += 1;
             }
         }
-        let mut warnings = Vec::new();
+        let mut warnings = plan.warnings.clone();
         let mut target_locks: BTreeMap<String, Arc<Semaphore>> = BTreeMap::new();
         for (target, count) in &target_counts {
             if *count > 1 {
@@ -998,6 +1010,45 @@ impl Runner {
             .filter(|result| result.status == ExecutionStatus::Failed)
             .map(|result| result.target.clone())
             .collect();
+
+        // Tests over sources run before the models that read them, so that
+        // nothing is built from data that breaks one.
+        let (source_tests, model_tests): (Vec<&CompiledTest>, Vec<&CompiledTest>) = {
+            let ids: BTreeSet<&str> = plan.tests.iter().map(|test| test.id.as_str()).collect();
+            compilation
+                .tests
+                .iter()
+                .filter(|test| options.run_tests && ids.contains(test.id.to_string().as_str()))
+                .partition(|test| test.reads_only_sources())
+        };
+        let mut tests = self
+            .run_tests(
+                compilation,
+                &source_tests,
+                &BTreeMap::new(),
+                &failed_seed_targets,
+                &mut events,
+                options,
+                &run_id,
+                cancelled || fail_fast,
+            )
+            .await?;
+        let mut bad_sources: BTreeMap<&SourceId, String> = BTreeMap::new();
+        for (test, result) in source_tests.iter().zip(&tests) {
+            if result.status == ExecutionStatus::Failed {
+                fail_fast |= options.fail_fast;
+                let problem = result.failure.as_ref().map(|failure| &failure.message);
+                for source in &test.sources {
+                    bad_sources.entry(source).or_insert_with(|| {
+                        format!(
+                            "the test `{}` of a source that it reads failed: {}",
+                            result.test,
+                            problem.map(String::as_str).unwrap_or("no reason given")
+                        )
+                    });
+                }
+            }
+        }
 
         // Dependency bookkeeping restricted to the planned set.
         let mut remaining: BTreeMap<ModelId, usize> = BTreeMap::new();
@@ -1241,7 +1292,7 @@ impl Runner {
             release_dependents(id, &dependents, &mut remaining);
         }
 
-        if !failed_seed_targets.is_empty() {
+        if !failed_seed_targets.is_empty() || !bad_sources.is_empty() {
             let default_catalog = compilation.defaults.catalog.as_deref();
             let default_schema = compilation
                 .defaults
@@ -1255,14 +1306,16 @@ impl Runner {
                 let Some(model) = compilation.model(id) else {
                     continue;
                 };
-                let reads_failed_seed = model.source_dependencies().any(|source| {
-                    failed_seed_targets.contains(
-                        &relation_for_source(source, default_catalog, default_schema).display(),
-                    )
+                let reason = compilation.sources_read(id).into_iter().find_map(|source| {
+                    let relation = relation_for_source(source, default_catalog, default_schema);
+                    match failed_seed_targets.contains(&relation.display()) {
+                        true => Some("blocked by a failed seed load".to_string()),
+                        false => bad_sources.get(source).cloned(),
+                    }
                 });
-                if !reads_failed_seed {
+                let Some(reason) = reason else {
                     continue;
-                }
+                };
                 status.insert(id.clone(), ExecutionStatus::Blocked);
                 events.push(EngineEvent::ModelFinished {
                     model: id.logical_name(),
@@ -1281,7 +1334,7 @@ impl Runner {
                 )
                 .with_failure(Failure::without_attempt(
                     FailureCategory::Dependency,
-                    "blocked by a failed seed load",
+                    reason,
                 ));
                 self.persist_model(&run_id, &result)?;
                 results.insert(id.clone(), result);
@@ -1826,10 +1879,10 @@ impl Runner {
             }
         }
 
-        let tests = self
-            .run_tests(
+        tests.extend(
+            self.run_tests(
                 compilation,
-                plan,
+                &model_tests,
                 &status,
                 &failed_seed_targets,
                 &mut events,
@@ -1837,7 +1890,8 @@ impl Runner {
                 &run_id,
                 cancelled || fail_fast,
             )
-            .await?;
+            .await?,
+        );
 
         let failed = results
             .values()
@@ -2000,7 +2054,7 @@ impl Runner {
     fn persist_model_start(
         &self,
         run_id: &str,
-        model: &phlo_transform_core::CompiledModel,
+        model: &CompiledModel,
         started_at: &str,
         info: Option<&PlannedModel>,
     ) -> Result<(), EngineError> {
@@ -2194,7 +2248,7 @@ impl Runner {
     async fn run_tests(
         &self,
         compilation: &Compilation,
-        plan: &Plan,
+        tests: &[&CompiledTest],
         model_status: &BTreeMap<ModelId, ExecutionStatus>,
         failed_seed_targets: &BTreeSet<String>,
         events: &mut Vec<EngineEvent>,
@@ -2202,11 +2256,6 @@ impl Runner {
         run_id: &str,
         stopped: bool,
     ) -> Result<Vec<TestResult>, EngineError> {
-        if !options.run_tests {
-            return Ok(Vec::new());
-        }
-        let planned_tests: BTreeSet<&str> =
-            plan.tests.iter().map(|test| test.id.as_str()).collect();
         let default_catalog = compilation.defaults.catalog.as_deref();
         let default_schema = compilation
             .defaults
@@ -2215,10 +2264,7 @@ impl Runner {
             .or_else(|| adapter_default_schema(self.adapter.name()));
         let mut results = Vec::new();
 
-        for test in &compilation.tests {
-            if !planned_tests.contains(test.id.to_string().as_str()) {
-                continue;
-            }
+        for test in tests {
             if stopped || options.cancel.is_cancelled() {
                 // Never started under cancellation/fail-fast.
                 let result = TestResult {
@@ -2305,12 +2351,13 @@ impl Runner {
             let duration_ms = started.elapsed().as_millis() as u64;
             // A test "fails" when it returns rows — the assertion found
             // violating data — which is a `test` failure, not a query error.
+            // One that cannot run fails, also when its rows only warn.
             let (status, row_count, query_id, failure) = match outcome {
                 Ok(query) if query.row_count == 0 => {
                     (ExecutionStatus::Passed, 0, query.query_id, None)
                 }
                 Ok(query) => (
-                    ExecutionStatus::Failed,
+                    rows_found(test),
                     query.row_count,
                     query.query_id,
                     Some(Failure {
@@ -2373,6 +2420,14 @@ impl Runner {
     }
 }
 
+/// What it means that a test returned rows.
+fn rows_found(test: &CompiledTest) -> ExecutionStatus {
+    match test.warns {
+        true => ExecutionStatus::Warned,
+        false => ExecutionStatus::Failed,
+    }
+}
+
 /// Run a model's physical operation once.
 async fn execute_op(
     adapter: &Arc<dyn Adapter>,
@@ -2423,41 +2478,47 @@ pub struct TestOutcome {
     pub error: Option<String>,
 }
 
-/// Execute the tests whose targets are all covered by `members` (`None` =
-/// every test) — the shared `test` loop behind the CLI's `test` command
-/// and the daemon's test operation. A test fails closed: errors and
-/// assertion rows are recorded in its outcome, never thrown, so callers
-/// always get the full set. Stops early when `cancel` fires.
+/// Execute the tests that go with `members` (`None` = every test) — the
+/// shared `test` loop behind the CLI's `test` command and the daemon's test
+/// operation. A test fails closed: errors and assertion rows are recorded in
+/// its outcome, never thrown, so callers always get the full set. Stops early
+/// when `cancel` fires.
 pub async fn execute_tests(
     adapter: &dyn Adapter,
-    tests: &[phlo_transform_core::CompiledTest],
-    members: Option<&BTreeSet<String>>,
+    compilation: &Compilation,
+    members: Option<&BTreeSet<ModelId>>,
     cancel: &CancelHandle,
 ) -> Vec<TestOutcome> {
+    let tests = match members {
+        Some(members) => compilation.tests_with(members),
+        None => compilation.tests.iter().collect(),
+    };
     let mut outcomes = Vec::new();
     for test in tests {
         if cancel.is_cancelled() {
             break;
         }
-        if let Some(members) = members {
-            let covered = !test.targets.is_empty()
-                && test
-                    .targets
-                    .iter()
-                    .all(|target| members.contains(target.logical_name().as_str()));
-            if !covered {
-                continue;
-            }
-        }
-        let outcome = adapter.execute(&test.compiled_sql).await;
-        let (status, row_count, error) = match outcome {
-            Ok(query) if query.row_count == 0 => (ExecutionStatus::Passed, 0, None),
-            Ok(query) => (
-                ExecutionStatus::Failed,
-                query.row_count,
-                Some(format!("test returned {} row(s)", query.row_count)),
-            ),
-            Err(error) => (ExecutionStatus::Failed, 0, Some(error.to_string())),
+        let broken = test.targets.iter().find_map(|target| {
+            let reason = compilation.broken.get(target)?;
+            Some(format!(
+                "it reads `{}`, which cannot be built: {reason}",
+                target.logical_name()
+            ))
+        });
+        let (status, row_count, error) = match broken {
+            Some(reason) => (ExecutionStatus::Blocked, 0, Some(reason)),
+            None => match adapter.execute(&test.compiled_sql).await {
+                Ok(query) if query.row_count == 0 => (ExecutionStatus::Passed, 0, None),
+                Ok(query) => (
+                    rows_found(test),
+                    query.row_count,
+                    Some(format!("test returned {} row(s)", query.row_count)),
+                ),
+                Err(error) => match not_built(adapter, compilation, test).await {
+                    Some(reason) => (ExecutionStatus::Blocked, 0, Some(reason)),
+                    None => (ExecutionStatus::Failed, 0, Some(error.to_string())),
+                },
+            },
         };
         outcomes.push(TestOutcome {
             test: test.id.to_string(),
@@ -2467,6 +2528,40 @@ pub async fn execute_tests(
         });
     }
     outcomes
+}
+
+/// Which model without a table is why a test could not run.
+async fn not_built(
+    adapter: &dyn Adapter,
+    compilation: &Compilation,
+    test: &CompiledTest,
+) -> Option<String> {
+    let is_ephemeral =
+        |model: &CompiledModel| model.config.materialization == Materialization::Ephemeral;
+    let mut read: Vec<&CompiledModel> = Vec::new();
+    for target in &test.targets {
+        for model in compilation.inlined(target) {
+            match is_ephemeral(model) {
+                true => read.extend(
+                    model
+                        .model_dependencies()
+                        .filter_map(|id| compilation.model(id))
+                        .filter(|model| !is_ephemeral(model)),
+                ),
+                false => read.push(model),
+            }
+        }
+    }
+    for model in read {
+        // A table that cannot be looked up leaves the test's own error.
+        if let Ok(false) = adapter.relation_exists(&model.target).await {
+            let name = model.id.logical_name();
+            return Some(format!(
+                "it reads `{name}`, which has not been built yet; build `{name}` first"
+            ));
+        }
+    }
+    None
 }
 
 /// Resolve a run id or unique prefix to a full run id.
@@ -2565,7 +2660,7 @@ fn seed_result(
 }
 
 fn model_result(
-    model: &phlo_transform_core::CompiledModel,
+    model: &CompiledModel,
     status: ExecutionStatus,
     attempts: Vec<Attempt>,
     started_at: Option<String>,
@@ -2679,7 +2774,7 @@ fn block_dependents(
 /// the maximum observed value. Failed runs never reach this path.
 async fn advance_watermark(
     adapter: &dyn Adapter,
-    model: &phlo_transform_core::CompiledModel,
+    model: &CompiledModel,
     environment: Option<&str>,
     run_id: &str,
     state: &Option<Arc<dyn StateStore>>,

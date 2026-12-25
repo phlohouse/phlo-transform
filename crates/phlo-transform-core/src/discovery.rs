@@ -239,7 +239,9 @@ fn apply_model_sections(
                         model.id.logical_name(),
                         problem.message
                     );
-                    problem.with_path(config.file_of(&["model", key]))
+                    problem
+                        .of_models([&model.id])
+                        .with_path(config.file_of(&["model", key]))
                 }));
                 continue;
             }
@@ -248,6 +250,7 @@ fn apply_model_sections(
         };
         diagnostics.push(
             Diagnostic::error(codes::CONFIG_INVALID, problem)
+                .of_models(matched.iter().map(|index| &models[*index].id))
                 .with_path(config.file_of(&["model", key]))
                 .with_help("Write the model's full name in quotes: `[model.\"gold.orders\"]`"),
         );

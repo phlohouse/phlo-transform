@@ -246,9 +246,11 @@ store. Each planned model also records its `membership` — `selected`,
 (closure) — and the plan echoes the resolved selection (terms, excludes,
 matched, expanded, required) so `plan.json` is self-describing.
 
-`plan` performs no mutation. If the workspace has compilation errors the
-plan is marked `blocked`, carries the diagnostics, and `apply` refuses to
-run. `phlo-transform explain <model>` shares the same diff
+`plan` performs no mutation. If a planned model cannot be built, or the
+workspace itself has an error, the plan is marked `blocked`, carries the
+diagnostics, and `apply` refuses to run. A broken model that the plan does not
+need is a warning in the plan and in the run: it names the model, the reason,
+and the models that read it. `phlo-transform explain <model>` shares the same diff
 (`diff_reasons`), so a per-model explanation cannot drift from what `plan`
 reports.
 
@@ -265,7 +267,7 @@ dependency.
 States:
 
 ```text
-pending → ready → running → passed | failed
+pending → ready → running → passed | failed | warned (tests)
                           → skipped | cached   (satisfied without executing)
                           → blocked            (a required upstream failed)
                           → cancelled          (fail-fast or external cancel)
@@ -339,6 +341,8 @@ never claims a model was cancelled when it actually completed.
 Seeds load before models and follow the same failure/retry policy; a failed
 seed blocks its consumers. Tests run after models, only when every dataset
 they read is available; a test fails when its query errors or returns rows.
+Tests that read only sources run after the seeds and before the models, and a
+failed one blocks the models that read its sources.
 A failed test fails the run (`test` category) without rewriting the model's
 own execution status.
 
@@ -378,6 +382,21 @@ regardless of execution order.
 Custom SQL tests are discovered from `tests/**/*.sql`. A test is associated
 with every workspace model it reads. `phlo-transform test` runs them against
 the current target; `apply`/`run` run them after building.
+
+A test goes with a selection when all the models that it reads are selected. A
+test that reads only sources goes with every model that reads one of them.
+`phlo-transform test` says so when no test goes with the selection, and names
+the model when one that a test reads has not been built yet.
+
+`-- @warn` in the header of a test makes the rows that it returns a warning. The
+result is `warned` instead of `failed`, and nothing is blocked:
+
+```sql
+-- @warn
+select * from analytics.orders where amount > 10000
+```
+
+A test that cannot run fails, with the header or without.
 
 ## Selectors
 

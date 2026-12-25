@@ -71,8 +71,7 @@ fn discovers_multi_root_workspace_without_ref() {
 fn topological_order_follows_discovered_edges() {
     let compilation = compile_fixture("basic-multi-root");
     let order: Vec<String> = compilation
-        .topological_order()
-        .expect("acyclic")
+        .build_order()
         .into_iter()
         .map(|id| id.logical_name())
         .collect();
@@ -287,8 +286,7 @@ fn trino_syntax_workspace_compiles() {
         vec!["trino.items"]
     );
     let order: Vec<String> = compilation
-        .topological_order()
-        .expect("acyclic")
+        .build_order()
         .into_iter()
         .map(|id| id.logical_name())
         .collect();
@@ -909,4 +907,52 @@ fn a_file_that_sql_reads_directly_keeps_its_name() {
     ]);
     let sql = &compilation.models[0].compiled_sql;
     assert!(sql.contains("FROM 'data/a.csv' JOIN lake.raw.t"), "{sql}");
+}
+
+#[test]
+fn a_broken_model_leaves_the_others_usable() {
+    let compilation = compile_files(&[
+        ("transforms/gold/good.sql", "select id from raw.t\n"),
+        ("transforms/gold/bad.sql", "selec id from raw.t\n"),
+        ("transforms/gold/on_bad.sql", "select id from gold.bad\n"),
+        (
+            "transforms/gold/shared.sql",
+            "-- @ephemeral\nselec id from raw.t\n",
+        ),
+        (
+            "transforms/gold/inlines.sql",
+            "select id from gold.shared\n",
+        ),
+        ("transforms/gold/loop_a.sql", "select id from gold.loop_b\n"),
+        ("transforms/gold/loop_b.sql", "select id from gold.loop_a\n"),
+        (
+            "transforms/gold/on_loop.sql",
+            "select id from gold.loop_a\n",
+        ),
+    ]);
+    assert!(!compilation.is_ok(), "check still fails");
+    assert_eq!(compilation.workspace_errors().count(), 0);
+    let names = |ids: Vec<&ModelId>| -> Vec<String> {
+        ids.into_iter().map(ModelId::logical_name).collect()
+    };
+    assert_eq!(
+        names(compilation.broken.keys().collect()),
+        [
+            "gold.bad",
+            "gold.inlines",
+            "gold.loop_a",
+            "gold.loop_b",
+            "gold.on_loop",
+            "gold.shared"
+        ]
+    );
+    let reason = |name: &str| compilation.broken[&ModelId::parse(name).unwrap()].clone();
+    assert!(reason("gold.inlines").contains("gold.shared"));
+    assert!(reason("gold.on_loop").contains("cycle"));
+    assert_eq!(
+        names(compilation.held_back().iter().collect()),
+        ["gold.on_bad"]
+    );
+    let good = compilation.model(&ModelId::parse("gold.good").unwrap());
+    assert!(!good.unwrap().compiled_sql.is_empty());
 }
