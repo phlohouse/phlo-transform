@@ -445,6 +445,18 @@ fn names_that_a_query_makes_itself_are_known_columns() {
          from external.raw_results r where r.sample_id = s.sample_id) l"
             .to_string(),
         "select sample_id from external.raw_results natural join external.samples".to_string(),
+        "select s.rowid from external.samples s".to_string(),
+        "select list_filter([1], x -> x > 0) as l from external.samples".to_string(),
+        "select reduce(array[1], 0, (s, x) -> s + x, s -> s) as l from external.samples"
+            .to_string(),
+        "select filter(array['a'], x -> x is not null and x <> sample_id) as l \
+         from external.samples"
+            .to_string(),
+        "select list_transform([{'a': 1}], lambda x: x.a) as l from external.samples".to_string(),
+        // The parameter, not the column of either table.
+        "select list_filter([1], lambda sample_id: sample_id > 0) as l \
+         from external.samples s join external.raw_results r on true"
+            .to_string(),
     ] {
         let compilation = compile(vec![model("assay.m", &sql)]);
         assert!(compilation.is_ok(), "{sql}: {:?}", compilation.diagnostics);
@@ -457,10 +469,22 @@ fn a_misspelt_column_is_still_an_error_next_to_aliases() {
         "with a(x) as (select sample_id from external.samples) select sample_id from a",
         "select signal as a, b + 1 as c from external.raw_results",
         "select l.x from external.samples s, lateral (select s.nope as x) l",
+        "select list_filter([1], x -> y > 0) as l from external.samples",
+        "select coalesce(smple_id -> 'a', 'b') as l from external.samples",
+        "select t.rowid from external.samples s",
     ] {
         let compilation = compile(vec![model("assay.m", sql)]);
         assert!(!compilation.is_ok(), "{sql}");
     }
+}
+
+#[test]
+fn a_query_without_select_returns_every_column() {
+    let compilation = compile(vec![model("assay.m", "from external.raw_results")]);
+    assert_eq!(
+        column_names(&compilation, "assay.m"),
+        ["experiment_id", "sample_id", "signal"]
+    );
 }
 
 #[test]
@@ -487,7 +511,7 @@ fn star_options_change_the_columns() {
 }
 
 #[test]
-fn an_outer_join_makes_the_other_side_nullable() {
+fn an_outer_join_leaves_open_whether_the_other_side_is_null() {
     let nullability = |join: &str| {
         let sql = format!(
             "select r.sample_id as kept, s.sample_id as other from external.raw_results r \
@@ -497,11 +521,11 @@ fn an_outer_join_makes_the_other_side_nullable() {
         let schema = compilation.model(&id("assay.m")).unwrap().schema.clone();
         ["kept", "other"].map(|name| schema.column(name).unwrap().nullability)
     };
-    use Nullability::{NotNull, Nullable};
+    use Nullability::{NotNull, Unknown};
     assert_eq!(nullability("join"), [NotNull, NotNull]);
-    assert_eq!(nullability("left join"), [NotNull, Nullable]);
-    assert_eq!(nullability("right join"), [Nullable, NotNull]);
-    assert_eq!(nullability("full join"), [Nullable, Nullable]);
+    assert_eq!(nullability("left join"), [NotNull, Unknown]);
+    assert_eq!(nullability("right join"), [Unknown, NotNull]);
+    assert_eq!(nullability("full join"), [Unknown, Unknown]);
 }
 
 #[test]
@@ -509,7 +533,7 @@ fn infers_types_as_the_engines_do() {
     let compilation = compile(vec![model(
         "assay.m",
         "select 1.5 as d, 1.5 + signal as mixed, sum(cast(signal as integer)) as total, \
-         date '2026-01-02' - date '2026-01-01' as days, 1 / 2 as half \
+         date '2026-01-02' - date '2026-01-01' as days, 1 / 2 as half, sum('2') as words \
          from external.raw_results group by signal",
     )]);
     let schema = &compilation.model(&id("assay.m")).unwrap().schema;
@@ -519,4 +543,5 @@ fn infers_types_as_the_engines_do() {
     assert_eq!(data_type("total"), DataType::BigInt);
     assert_eq!(data_type("days"), DataType::Unknown);
     assert_eq!(data_type("half"), DataType::Unknown);
+    assert_eq!(data_type("words"), DataType::Unknown);
 }

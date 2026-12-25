@@ -15,13 +15,15 @@
 //! silently presenting partial inputs as exact.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
-use sqlparser::ast::Statement;
+use sqlparser::ast::{visit_expressions, Statement};
 use sqlparser::ast::{
     BinaryOperator, ExcludeSelectItem, Expr, FunctionArg, FunctionArgExpr, FunctionArguments,
     GroupByExpr, InTarget, JoinConstraint, JoinOperator, ObjectName, OrderByKind, Query,
-    RenameSelectItem, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, SetQuantifier,
-    TableAlias, TableFactor, TableWithJoins, UnaryOperator, WildcardAdditionalOptions, WindowType,
+    RenameSelectItem, Select, SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
+    SetQuantifier, TableAlias, TableFactor, TableWithJoins, UnaryOperator,
+    WildcardAdditionalOptions, WindowType,
 };
 
 use crate::diagnostics::{codes, Diagnostic};
@@ -307,7 +309,13 @@ impl<'a> Analyzer<'a> {
         }
 
         let mut outputs = Vec::new();
-        for item in &select.projection {
+        // `from orders` returns all columns.
+        let all = [SelectItem::Wildcard(WildcardAdditionalOptions::default())];
+        let projection = match select.flavor {
+            SelectFlavor::FromFirstNoSelect => &all[..],
+            _ => &select.projection,
+        };
+        for item in projection {
             match item {
                 SelectItem::UnnamedExpr(expr) => {
                     if is_columns_expansion(expr) {
@@ -519,7 +527,8 @@ impl<'a> Analyzer<'a> {
             else {
                 continue;
             };
-            // Rows without a match are kept, with NULL for the other side.
+            // Rows without a match are kept, with NULL for the other side. The rest of
+            // the query can still leave those rows out (`where other.id is not null`).
             match &join.join_operator {
                 JoinOperator::Left(_) | JoinOperator::LeftOuter(_) | JoinOperator::OuterApply => {
                     right.make_nullable()
@@ -874,6 +883,9 @@ impl<'a> Analyzer<'a> {
                 if idents.len() >= 2 {
                     let name = &idents[idents.len() - 1].value;
                     let qualifier = &idents[idents.len() - 2].value;
+                    if scope.params.contains(&idents[0].value.to_lowercase()) {
+                        return Inferred::unknown();
+                    }
                     if visible_columns(scope, Some(qualifier), name, state).is_empty() {
                         if let Some(mut column) = struct_column(scope, idents, state) {
                             retag(&mut column.inputs, Transformation::Transformation, expr);
@@ -903,7 +915,7 @@ impl<'a> Analyzer<'a> {
                 let mut inner = self.infer(inner, scope, model, state);
                 retag(&mut inner.inputs, Transformation::Transformation, expr);
                 let nullability = if matches!(kind, sqlparser::ast::CastKind::TryCast) {
-                    Nullability::Nullable
+                    Nullability::Unknown
                 } else {
                     inner.nullability
                 };
@@ -1050,7 +1062,7 @@ impl<'a> Analyzer<'a> {
                 let mut nullability = if else_result.is_some() {
                     Nullability::NotNull
                 } else {
-                    Nullability::Nullable
+                    Nullability::Unknown
                 };
                 for case_when in conditions {
                     let condition = self.infer(&case_when.condition, scope, model, state);
@@ -1098,6 +1110,13 @@ impl<'a> Analyzer<'a> {
                     FunctionArguments::List(list) => {
                         for arg in &list.args {
                             if let FunctionArg::Unnamed(FunctionArgExpr::Expr(arg_expr)) = arg {
+                                let params = arrow_params(arg_expr, scope, state);
+                                let lambda = (!params.is_empty()).then(|| {
+                                    let mut inner = scope.clone();
+                                    inner.params.extend(params);
+                                    inner
+                                });
+                                let scope = lambda.as_ref().unwrap_or(scope);
                                 let inferred = self.infer(arg_expr, scope, model, state);
                                 complete &= inferred.complete;
                                 aggregates |= inferred.aggregates;
@@ -1161,7 +1180,7 @@ impl<'a> Analyzer<'a> {
                 retag(&mut inner.inputs, Transformation::Transformation, expr);
                 Inferred {
                     data_type: DataType::BigInt,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                     inputs: inner.inputs,
                     complete: inner.complete,
                     aggregates: inner.aggregates,
@@ -1189,7 +1208,7 @@ impl<'a> Analyzer<'a> {
                 dedup(&mut inputs);
                 Inferred {
                     data_type: DataType::Varchar,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                     inputs,
                     complete,
                     aggregates,
@@ -1221,7 +1240,7 @@ impl<'a> Analyzer<'a> {
                 dedup(&mut inputs);
                 Inferred {
                     data_type: DataType::Varchar,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                     inputs,
                     complete,
                     aggregates,
@@ -1237,6 +1256,16 @@ impl<'a> Analyzer<'a> {
                     complete: inner.complete,
                     aggregates: inner.aggregates,
                 }
+            }
+            Expr::Lambda(lambda) => {
+                let mut inner = scope.clone();
+                inner.params.extend(
+                    lambda
+                        .params
+                        .iter()
+                        .map(|param| param.name.value.to_lowercase()),
+                );
+                self.infer(&lambda.body, &inner, model, state)
             }
             Expr::Interval(_)
             | Expr::Tuple(_)
@@ -1271,7 +1300,16 @@ impl<'a> Analyzer<'a> {
         model: &ModelId,
         state: &mut AnalyzeState,
     ) -> Inferred {
+        if qualifier.is_none() && scope.params.contains(&name.to_lowercase()) {
+            return Inferred::unknown();
+        }
         let matches = visible_columns(scope, qualifier, name, state);
+        if matches.is_empty()
+            && is_engine_name(name)
+            && qualifier.is_none_or(|relation| scope.has_relation(relation))
+        {
+            return Inferred::unknown();
+        }
         if matches.is_empty() && qualifier.is_none() {
             // Engines other than Trino let a query use its own output names.
             let mut inner = scope.clone();
@@ -1283,7 +1321,7 @@ impl<'a> Analyzer<'a> {
                 let (_, expr) = inner.aliases.remove(position);
                 return self.infer(&expr, &inner, model, state);
             }
-            if is_engine_name(name) || scope.has_relation(name) {
+            if scope.has_relation(name) {
                 return Inferred::unknown();
             }
         }
@@ -1394,7 +1432,9 @@ struct ScopedRelation {
 impl ScopedRelation {
     fn make_nullable(&mut self) {
         for column in &mut self.columns {
-            column.nullability = Nullability::Nullable;
+            if column.nullability == Nullability::NotNull {
+                column.nullability = Nullability::Unknown;
+            }
         }
     }
 }
@@ -1459,6 +1499,40 @@ fn visible_columns(
         .unwrap_or_default()
 }
 
+/// The parameters of the lambdas in a function's argument (`x -> x > 0`). The parser
+/// reads the arrow as the JSON operator, so its left side is a parameter when it is
+/// a bare name that is no column.
+fn arrow_params(argument: &Expr, scope: &Scope, state: &AnalyzeState) -> Vec<String> {
+    let mut params = Vec::new();
+    let _ = visit_expressions(argument, |expr| {
+        if let Expr::BinaryOp {
+            left,
+            op: BinaryOperator::Arrow,
+            right,
+        } = expr
+        {
+            let names = match left.as_ref() {
+                Expr::Tuple(names) => names.as_slice(),
+                Expr::Nested(name) => std::slice::from_ref(name.as_ref()),
+                name => std::slice::from_ref(name),
+            };
+            for name in names {
+                match name {
+                    Expr::Identifier(name)
+                        if !matches!(right.as_ref(), Expr::Value(_))
+                            && visible_columns(scope, None, &name.value, state).is_empty() =>
+                    {
+                        params.push(name.value.to_lowercase())
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    params
+}
+
 /// The struct column behind `address.city` or `customer.address.city`.
 fn struct_column(
     scope: &Scope,
@@ -1513,6 +1587,8 @@ struct Scope {
     relations: Vec<ScopedRelation>,
     /// The query's own output names with what they stand for.
     aliases: Vec<(String, Expr)>,
+    /// The parameters of the lambdas around an expression, in lower case.
+    params: Vec<String>,
 }
 
 impl Scope {
@@ -1924,7 +2000,9 @@ fn infer_function(
         "count" | "count_if" => DataType::BigInt,
         "sum" => match first {
             DataType::TinyInt | DataType::SmallInt | DataType::Integer => DataType::BigInt,
-            other => other,
+            other if other.is_numeric() => other,
+            // DuckDB adds up words that are numbers, as a seed's are.
+            _ => DataType::Unknown,
         },
         // The average of a decimal is a decimal in Trino and a double in DuckDB.
         "avg" if first == DataType::Decimal => DataType::Unknown,

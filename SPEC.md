@@ -499,6 +499,10 @@ include = [
 ]
 ```
 
+A setting that the engine does not have is refused, with its file and the settings
+there are; `execution` and `state` above are not built yet. A section that nothing reads is a warning, since a provider can have
+sections of its own.
+
 ## 17. Folder configuration
 
 ```text

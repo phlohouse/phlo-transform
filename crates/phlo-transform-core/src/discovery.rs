@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use phlo_transform_sql::{parse_directives, IncrementalStrategy, Materialization};
+use phlo_transform_sql::{is_sql_type, parse_directives, IncrementalStrategy, Materialization};
 use walkdir::{DirEntry, WalkDir};
 
 use crate::config::{
@@ -230,15 +230,16 @@ fn apply_model_sections(
                 let mut problems = Vec::new();
                 model.contract = contract_from_section(section, &mut problems);
                 if let Err(problem) = apply_incremental_config(&mut model.config, section) {
-                    problems.push(problem);
+                    problems.push(Diagnostic::error(codes::CONFIG_INVALID, problem));
                 }
                 apply_diff_config(&mut model.config, section);
-                diagnostics.extend(problems.into_iter().map(|problem| {
-                    Diagnostic::error(
-                        codes::CONFIG_INVALID,
-                        format!("`[model.\"{}\"]`: {problem}", model.id.logical_name()),
-                    )
-                    .with_path(config.file_of(&["model", key]))
+                diagnostics.extend(problems.into_iter().map(|mut problem| {
+                    problem.message = format!(
+                        "`[model.\"{}\"]`: {}",
+                        model.id.logical_name(),
+                        problem.message
+                    );
+                    problem.with_path(config.file_of(&["model", key]))
                 }));
                 continue;
             }
@@ -255,7 +256,7 @@ fn apply_model_sections(
 
 fn contract_from_section(
     section: &ModelContractConfig,
-    problems: &mut Vec<String>,
+    problems: &mut Vec<Diagnostic>,
 ) -> Option<ModelContract> {
     if !section.contract.enforced && section.columns.is_empty() && section.renames.is_empty() {
         return None;
@@ -270,9 +271,17 @@ fn contract_from_section(
                 data_type: column.data_type.as_deref().and_then(|text| {
                     let data_type = DataType::parse_trino(text);
                     if !data_type.is_known() {
-                        problems.push(format!(
-                            "column `{name}` has the type `{text}`, which a contract cannot check"
-                        ));
+                        // A type of one engine is no mistake; it is only not compared.
+                        problems.push(match is_sql_type(text) {
+                            true => Diagnostic::warning(
+                                codes::CONFIG_INVALID,
+                                format!("the type `{text}` of column `{name}` is not checked"),
+                            ),
+                            false => Diagnostic::error(
+                                codes::CONFIG_INVALID,
+                                format!("column `{name}` has the unknown type `{text}`"),
+                            ),
+                        });
                         return None;
                     }
                     Some(data_type)

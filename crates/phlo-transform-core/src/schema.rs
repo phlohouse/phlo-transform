@@ -173,7 +173,7 @@ impl SchemaProvider for SeedSchemaProvider<'_> {
                 .map(|column| SchemaColumn {
                     name: column.clone(),
                     data_type: DataType::Varchar,
-                    nullability: Nullability::Nullable,
+                    nullability: Nullability::Unknown,
                 })
                 .collect(),
         ))

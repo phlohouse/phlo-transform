@@ -77,19 +77,16 @@ impl DataType {
             "integer" | "int" => DataType::Integer,
             "bigint" => DataType::BigInt,
             "real" => DataType::Real,
-            "double" => DataType::Double,
+            "double" | "double precision" => DataType::Double,
             "decimal" | "numeric" => DataType::Decimal,
             "varchar" | "char" | "text" | "string" => DataType::Varchar,
             "varbinary" => DataType::Varbinary,
             "date" => DataType::Date,
             "time" => DataType::Time,
-            "timestamp" => {
-                if lower.contains("with time zone") {
-                    DataType::TimestampTz
-                } else {
-                    DataType::Timestamp
-                }
-            }
+            // The precision, if any, stands before the time zone.
+            "timestamp" if lower.contains("with time zone") => DataType::TimestampTz,
+            "timestamp" | "timestamp without time zone" => DataType::Timestamp,
+            "timestamptz" | "timestamp with time zone" => DataType::TimestampTz,
             _ => DataType::Unknown,
         }
     }
@@ -109,6 +106,29 @@ impl DataType {
                 | DataType::Double
                 | DataType::Decimal
         )
+    }
+
+    /// Whether a column of this type keeps a contract that asks for `expected`.
+    /// What either side does not say, such as what is in an `array`, is no conflict.
+    pub fn fits(&self, expected: &DataType) -> bool {
+        use DataType::*;
+        match (self, expected) {
+            (Unknown, _) | (_, Unknown) => true,
+            (Array(inner), Array(asked)) => inner.fits(asked),
+            (Map(key, value), Map(asked_key, asked_value)) => {
+                key.fits(asked_key) && value.fits(asked_value)
+            }
+            (Row(fields), Row(asked)) => {
+                fields.is_empty()
+                    || asked.is_empty()
+                    || fields.len() == asked.len()
+                        && fields
+                            .iter()
+                            .zip(asked)
+                            .all(|(field, asked)| field.fits(asked))
+            }
+            _ => self == expected,
+        }
     }
 
     /// Widest of two numeric types, or `Unknown` if not comparable.

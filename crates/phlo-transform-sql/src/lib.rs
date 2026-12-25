@@ -18,7 +18,7 @@ pub use directives::{
     parse_directives, DirectiveIssue, DirectiveIssueKind, Directives, IncrementalStrategy,
     Materialization,
 };
-pub use parse::{parse_statements, Dialect, SqlParseError};
+pub use parse::{is_sql_type, parse_statements, Dialect, SqlParseError};
 pub use relations::{
     extract_file_reads, extract_relations, CteScopes, ExtractedRelation, RelationName,
 };

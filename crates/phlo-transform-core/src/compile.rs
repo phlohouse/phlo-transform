@@ -573,7 +573,7 @@ fn validate_contract(
             }
             Some(output) => {
                 if let Some(expected) = &column.data_type {
-                    if output.data_type.is_known() && &output.data_type != expected {
+                    if !output.data_type.fits(expected) {
                         push(format!(
                             "column `{}` has type {} but contract expects {}",
                             column.name, output.data_type, expected
@@ -752,8 +752,9 @@ fn entry_for(model: &LoweredModel<'_>) -> RegistryEntry {
 
 fn parse_dialect(sql: &str) -> Result<Vec<Statement>, phlo_transform_sql::SqlParseError> {
     // The generic dialect reads all engines' SQL but for some syntax of their own.
+    // Types such as `array(varchar)`, which Trino has too, are only in ClickHouse's.
     parse_statements(sql, Dialect::Generic).or_else(|error| {
-        [Dialect::DuckDb, Dialect::PostgreSql]
+        [Dialect::DuckDb, Dialect::PostgreSql, Dialect::ClickHouse]
             .into_iter()
             .find_map(|dialect| parse_statements(sql, dialect).ok())
             .ok_or(error)

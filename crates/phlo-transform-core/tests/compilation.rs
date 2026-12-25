@@ -718,7 +718,10 @@ fn compile_files(files: &[(&str, &str)]) -> phlo_transform_core::Compilation {
 #[test]
 fn a_model_setting_that_means_nothing_is_an_error() {
     for (settings, problem) in [
-        ("columns.id]\ntype = \"bigintt\"", "the type `bigintt`"),
+        (
+            "columns.id]\ntype = \"bigintt\"",
+            "the unknown type `bigintt`",
+        ),
         (
             "incremental]\nstrategy = \"keyed\"",
             "`strategy = \"keyed\"`",
@@ -743,6 +746,70 @@ fn a_model_setting_that_means_nothing_is_an_error() {
         let message = &compilation.diagnostics[0].message;
         assert!(message.contains(problem), "{message}");
         assert!(!compilation.is_ok());
+    }
+}
+
+fn contract_messages(sql: &str, columns: &str) -> Vec<(Severity, String)> {
+    compile_files(&[
+        ("transforms/gold/m.sql", sql),
+        ("seeds/pay.csv", "id,amount\n1,2\n"),
+        (
+            "phlo.toml",
+            &format!(
+                "[model.\"gold.m\"]\ncontract = {{ enforced = true }}\ncolumns = {{ {columns} }}\n"
+            ),
+        ),
+    ])
+    .diagnostics
+    .into_iter()
+    .map(|diagnostic| (diagnostic.severity, diagnostic.message))
+    .collect()
+}
+
+#[test]
+fn a_contract_type_that_cannot_be_compared_is_no_error() {
+    let found = contract_messages("select uuid() as id\n", "id = { type = \"uuid\" }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, Severity::Warning);
+    assert!(found[0].1.contains("`uuid` of column `id` is not checked"));
+}
+
+/// These are the spellings that `phlo transform contract` writes.
+#[test]
+fn a_contract_reads_every_type_that_it_can_be_given() {
+    for (value, spelling) in [
+        ("now()", "timestamp with time zone"),
+        ("now()", "timestamp(6) with time zone"),
+        ("cast('a' as timestamp)", "timestamp"),
+        ("cast(1 as double)", "double precision"),
+        ("cast(null as array(varchar))", "array"),
+        ("cast(null as array(varchar))", "array(varchar)"),
+    ] {
+        let sql = format!("select {value} as c\n");
+        let found = contract_messages(&sql, &format!("c = {{ type = \"{spelling}\" }}"));
+        assert!(found.is_empty(), "{spelling}: {found:?}");
+        let found = contract_messages(&sql, "c = { type = \"bigint\" }");
+        assert_eq!(found.len(), 1, "{spelling}: {found:?}");
+    }
+}
+
+/// The rest of the query can leave out the rows that an outer join adds, and
+/// a seed's cell can be empty or not. A test looks at the rows.
+#[test]
+fn a_not_null_contract_does_not_refuse_what_can_be_filled() {
+    for sql in [
+        "select b.id from raw.t t left join pay b on t.id = b.id where b.id is not null\n",
+        "select id from pay p full join pay q using (id)\n",
+        "select id from pay\n",
+        "select trim(id) as id from pay\n",
+        "select case when id = '1' then 'a' when id <> '1' then 'b' end as id from pay\n",
+        "select try_cast(id as bigint) as id from pay\n",
+    ] {
+        let found = contract_messages(sql, "id = { nullable = false }");
+        assert!(
+            found.iter().all(|(level, _)| *level != Severity::Error),
+            "{sql}: {found:?}"
+        );
     }
 }
 
@@ -823,6 +890,8 @@ fn reads_syntax_that_only_one_engine_has() {
     for sql in [
         "select list_transform([1, 2], lambda x: x + 1) as l",
         "with a as materialized (select id from raw.t) select id from a",
+        "select cast(json_parse(tags) as array(varchar)) as tags, \
+         cast(json_parse(tags) as map(varchar, bigint)) as counts from raw.t",
     ] {
         let compilation = compile_files(&[("transforms/gold/m.sql", sql)]);
         assert!(compilation.is_ok(), "{sql}: {:?}", compilation.diagnostics);
