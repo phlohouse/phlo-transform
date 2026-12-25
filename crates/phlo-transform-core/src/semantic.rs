@@ -79,7 +79,7 @@ impl DataType {
             "real" => DataType::Real,
             "double" => DataType::Double,
             "decimal" | "numeric" => DataType::Decimal,
-            "varchar" | "char" => DataType::Varchar,
+            "varchar" | "char" | "text" | "string" => DataType::Varchar,
             "varbinary" => DataType::Varbinary,
             "date" => DataType::Date,
             "time" => DataType::Time,
@@ -372,7 +372,9 @@ impl ModelSchema {
     }
 
     pub fn column(&self, name: &str) -> Option<&OutputColumn> {
-        self.columns.iter().find(|column| column.name == name)
+        self.columns
+            .iter()
+            .find(|column| column.name.eq_ignore_ascii_case(name))
     }
 }
 

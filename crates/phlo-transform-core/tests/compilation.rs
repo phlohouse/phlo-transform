@@ -761,3 +761,83 @@ fn an_unknown_section_is_a_warning() {
         "nothing reads the section `modle`"
     );
 }
+
+#[test]
+fn a_contract_is_checked_whatever_the_case_of_its_names() {
+    let compilation = compile_files(&[
+        ("transforms/gold/m.sql", "select 1 as Total\n"),
+        (
+            "phlo.toml",
+            "[model.\"gold.m\"]\ncontract = { enforced = true }\ncolumns = { total = { type = \"varchar\" } }\n",
+        ),
+    ]);
+    assert_eq!(
+        compilation.diagnostics.len(),
+        1,
+        "{:?}",
+        compilation.diagnostics
+    );
+    assert!(compilation.diagnostics[0]
+        .message
+        .contains("expects VARCHAR"));
+}
+
+/// Whether a value from `raw.t` can be NULL is not known, so a test looks.
+#[test]
+fn a_not_null_contract_that_sql_cannot_settle_becomes_a_test() {
+    let contract = |enforced: bool| {
+        let toml = format!(
+            "[model.\"gold.m\"]\ncontract = {{ enforced = {enforced} }}\n\
+             columns = {{ id = {{ nullable = false }}, one = {{ nullable = false }} }}\n"
+        );
+        let compilation = compile_files(&[
+            ("transforms/gold/m.sql", "select id, 1 as one from raw.t\n"),
+            ("phlo.toml", &toml),
+        ]);
+        compilation
+            .tests
+            .iter()
+            .map(|test| test.id.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(contract(true), ["gold.m.generated.not_null_id"]);
+    assert!(contract(false).is_empty());
+}
+
+#[test]
+fn a_changed_assertion_changes_the_version() {
+    let version = |sql: &str| {
+        compile_files(&[("transforms/gold/m.sql", sql)]).models[0]
+            .version
+            .hash
+            .clone()
+    };
+    assert_ne!(
+        version("select id from raw.t\n"),
+        version("-- @not-null id\nselect id from raw.t\n")
+    );
+}
+
+#[test]
+fn reads_syntax_that_only_one_engine_has() {
+    for sql in [
+        "select list_transform([1, 2], lambda x: x + 1) as l",
+        "with a as materialized (select id from raw.t) select id from a",
+    ] {
+        let compilation = compile_files(&[("transforms/gold/m.sql", sql)]);
+        assert!(compilation.is_ok(), "{sql}: {:?}", compilation.diagnostics);
+    }
+}
+
+#[test]
+fn a_file_that_sql_reads_directly_keeps_its_name() {
+    let compilation = compile_files(&[
+        (
+            "transforms/gold/m.sql",
+            "select * from 'data/a.csv' join raw.t using (id)\n",
+        ),
+        ("phlo.toml", "[transform]\ndefault_catalog = \"lake\"\n"),
+    ]);
+    let sql = &compilation.models[0].compiled_sql;
+    assert!(sql.contains("FROM 'data/a.csv' JOIN lake.raw.t"), "{sql}");
+}

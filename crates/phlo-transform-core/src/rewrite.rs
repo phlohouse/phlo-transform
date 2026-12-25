@@ -97,7 +97,7 @@ impl VisitorMut for RelationRewriter<'_> {
         else {
             return ControlFlow::Continue(());
         };
-        if args.is_some() {
+        if args.is_some() || is_file(name) {
             return ControlFlow::Continue(());
         }
         let parts: Vec<String> = name
@@ -152,6 +152,11 @@ impl VisitorMut for RelationRewriter<'_> {
         }
         ControlFlow::Continue(())
     }
+}
+
+/// `from 'orders.csv'`: DuckDB reads the file, which is in no catalog.
+fn is_file(name: &ObjectName) -> bool {
+    matches!(name.0.as_slice(), [ObjectNamePart::Identifier(ident)] if ident.quote_style == Some('\''))
 }
 
 /// A model's physical target, every part quoted exactly as the adapters

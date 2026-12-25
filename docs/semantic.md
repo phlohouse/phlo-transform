@@ -114,7 +114,9 @@ Two sections for one model are an error too, and so are a misspelt setting and a
 type that a contract cannot check, such as `uuid`: leave the type out for those.
 Contracts validate the inferred output schema: missing columns, type
 mismatches and `nullable = false` violations. Violations are errors when
-`enforced = true`, warnings otherwise. A contract whose input schema is unknown
+`enforced = true`, warnings otherwise. Names match whatever their case. Where the
+SQL does not tell whether a `nullable = false` column can be NULL, an enforced
+contract adds a not-null test for it. A contract whose input schema is unknown
 produces a "cannot be fully validated" diagnostic rather than a false failure.
 
 ## Splitting `phlo.toml`

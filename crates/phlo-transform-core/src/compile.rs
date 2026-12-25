@@ -320,7 +320,7 @@ pub fn compile_with_options(
             let entry = entry_for(lowered);
             let analyzer = Analyzer::new(&resolver, &model_schemas, &provider);
             let analysis = analyzer.analyze(&entry, &lowered.statements, &id);
-            let assertions = assertions_for(lowered.model);
+            let assertions = assertions_for(lowered.model, &analysis.schema);
 
             if let Some(contract) = &lowered.model.contract {
                 validate_contract(
@@ -355,7 +355,9 @@ pub fn compile_with_options(
 
             // Compute the content-addressed version from upstream versions.
             let inputs = match compilation.model(&id) {
-                Some(model) => version_inputs(lowered, model, source_states, &model_versions),
+                Some(model) => {
+                    version_inputs(lowered, model, &assertions, source_states, &model_versions)
+                }
                 None => VersionInputs::default(),
             };
             let detail = VersionDetail {
@@ -391,6 +393,7 @@ pub fn compile_with_options(
 fn version_inputs(
     lowered: &LoweredModel<'_>,
     model: &CompiledModel,
+    assertions: &[Assertion],
     source_states: &dyn SourceStateProvider,
     model_versions: &ModelVersions,
 ) -> VersionInputs {
@@ -437,8 +440,7 @@ fn version_inputs(
             )
         })
         .unwrap_or_default();
-    let assertions: Vec<String> = model
-        .assertions
+    let assertions: Vec<String> = assertions
         .iter()
         .map(|assertion| assertion.describe())
         .collect();
@@ -489,8 +491,9 @@ fn version_inputs(
     }
 }
 
-/// Derive logical assertions from model directives.
-fn assertions_for(model: &SemanticModel) -> Vec<Assertion> {
+/// Derive logical assertions from model directives, and from the parts of an
+/// enforced contract that the SQL alone cannot settle.
+fn assertions_for(model: &SemanticModel, schema: &ModelSchema) -> Vec<Assertion> {
     let mut assertions = Vec::new();
     for column in &model.directives.keys {
         assertions.push(Assertion::NotNull {
@@ -504,7 +507,17 @@ fn assertions_for(model: &SemanticModel) -> Vec<Assertion> {
             columns: model.directives.keys.clone(),
         });
     }
-    for column in &model.directives.not_null {
+    let unsettled = model
+        .contract
+        .iter()
+        .filter(|contract| contract.enforced)
+        .flat_map(|contract| &contract.columns)
+        .filter(|column| column.nullable == Some(false))
+        .filter_map(|column| match schema.column(&column.name) {
+            Some(output) if output.nullability != Nullability::Unknown => None,
+            _ => Some(&column.name),
+        });
+    for column in model.directives.not_null.iter().chain(unsettled) {
         let assertion = Assertion::NotNull {
             column: column.clone(),
         };
@@ -732,7 +745,13 @@ fn entry_for(model: &LoweredModel<'_>) -> RegistryEntry {
 }
 
 fn parse_dialect(sql: &str) -> Result<Vec<Statement>, phlo_transform_sql::SqlParseError> {
-    parse_statements(sql, Dialect::Generic)
+    // The generic dialect reads all engines' SQL but for some syntax of their own.
+    parse_statements(sql, Dialect::Generic).or_else(|error| {
+        [Dialect::DuckDb, Dialect::PostgreSql]
+            .into_iter()
+            .find_map(|dialect| parse_statements(sql, dialect).ok())
+            .ok_or(error)
+    })
 }
 
 fn target_relation(model: &SemanticModel, defaults: &WorkspaceDefaults) -> Relation {
