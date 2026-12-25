@@ -190,8 +190,10 @@ retryable. CI runs the live test against the
 The DuckDB adapter (`phlo-transform-duckdb`) embeds DuckDB in-process and is
 the zero-infrastructure local path. `merge` is emulated as delete-then-insert
 on the key columns so behaviour does not depend on the bundled DuckDB
-version; `source_state` falls back to a schema fingerprint. Select it with
-`--adapter duckdb` (or `--duckdb-path <file>`; `:memory:` is transient). The
+version, in one transaction. The state of a source is a fingerprint of its
+schema and all its rows, so each plan reads the whole table; for a DuckLake
+table it is the last snapshot that changed it, which costs nothing to read.
+Select the adapter with `--adapter duckdb` (or `--duckdb-path <file>`; `:memory:` is transient). The
 default database file is `.phlo/transform/local.duckdb`.
 
 ```bash

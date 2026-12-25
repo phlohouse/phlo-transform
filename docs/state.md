@@ -92,8 +92,8 @@ the identity verifies, rather than rebuilding identical content.
 
 `output_identity` is the adapter's strong physical identity: an unchanged
 value proves the same materialised output (Trino reports the Iceberg
-snapshot id; a non-Iceberg relation — or DuckDB, whose schema+row-count
-`source_state` cannot detect in-place updates — reports `None`). Adapters
+snapshot id; a non-Iceberg relation — or DuckDB, which has no
+identity but its rows — reports `None`). Adapters
 without provable identity cannot authorise cross-environment reuse. The
 broader `source_state` fingerprint remains for source-change detection;
 only `output_identity` is cache evidence.
