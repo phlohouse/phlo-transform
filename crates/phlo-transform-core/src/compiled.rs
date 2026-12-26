@@ -119,6 +119,9 @@ pub struct CompiledTest {
     pub generated: bool,
     /// Rows that break the test are a warning (`-- @warn`).
     pub warns: bool,
+    /// Why the test cannot run as it is written. `targets` are then the models
+    /// that its text names.
+    pub problem: Option<String>,
 }
 
 impl CompiledTest {
@@ -215,11 +218,11 @@ impl Compilation {
             .filter(|diagnostic| diagnostic.severity == Severity::Error)
     }
 
-    /// Errors that are not one model's own, such as a test that cannot be read.
-    /// Nothing can be built with one of these.
+    /// Errors that are not one model's or one test's own. Nothing can be built
+    /// with one of these.
     pub fn workspace_errors(&self) -> impl Iterator<Item = &Diagnostic> {
         self.errors()
-            .filter(|diagnostic| diagnostic.models.is_empty())
+            .filter(|diagnostic| diagnostic.is_of_workspace())
     }
 
     /// The models that build on a broken one, without the broken ones.

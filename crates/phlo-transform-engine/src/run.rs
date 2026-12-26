@@ -2283,6 +2283,29 @@ impl Runner {
                 results.push(result);
                 continue;
             }
+            if let Some(problem) = &test.problem {
+                events.push(EngineEvent::TestFinished {
+                    test: test.id.to_string(),
+                    status: ExecutionStatus::Failed,
+                    row_count: 0,
+                    query_id: None,
+                });
+                let result = TestResult {
+                    test: test.id.to_string(),
+                    status: ExecutionStatus::Failed,
+                    row_count: 0,
+                    query_id: None,
+                    failure: Some(Failure::without_attempt(
+                        FailureCategory::Sql,
+                        problem.clone(),
+                    )),
+                    sql: None,
+                    duration_ms: 0,
+                };
+                self.persist_test(run_id, &result)?;
+                results.push(result);
+                continue;
+            }
             let missing: Vec<String> = test
                 .targets
                 .iter()
@@ -2505,9 +2528,10 @@ pub async fn execute_tests(
                 target.logical_name()
             ))
         });
-        let (status, row_count, error) = match broken {
-            Some(reason) => (ExecutionStatus::Blocked, 0, Some(reason)),
-            None => match adapter.execute(&test.compiled_sql).await {
+        let (status, row_count, error) = match (&test.problem, broken) {
+            (Some(problem), _) => (ExecutionStatus::Failed, 0, Some(problem.clone())),
+            (None, Some(reason)) => (ExecutionStatus::Blocked, 0, Some(reason)),
+            (None, None) => match adapter.execute(&test.compiled_sql).await {
                 Ok(query) if query.row_count == 0 => (ExecutionStatus::Passed, 0, None),
                 Ok(query) => (
                     rows_found(test),

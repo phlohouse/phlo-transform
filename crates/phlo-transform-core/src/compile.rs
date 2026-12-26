@@ -669,6 +669,7 @@ fn generate_tests(id: &ModelId, assertions: &[Assertion], subject: &str) -> Vec<
                 sources: Vec::new(),
                 generated: true,
                 warns: false,
+                problem: None,
             }
         })
         .collect()
@@ -884,41 +885,52 @@ fn compile_tests(
     for test in &project.tests {
         let path = model_path(&test.origin);
         let directives = parse_test_directives(&test.sql);
-        diagnostics.extend(directive_diagnostics(&directives.issues, path.as_deref()));
-        let mut statements = match parse_dialect(&test.sql) {
-            Ok(statements) => statements,
+        let mut found: Vec<Diagnostic> =
+            directive_diagnostics(&directives.issues, path.as_deref()).collect();
+        let (mut statements, relations) = match parse_dialect(&test.sql) {
+            Ok(statements) => {
+                let relations = extract_relations(&statements)
+                    .into_iter()
+                    .map(|relation| relation.name)
+                    .collect();
+                (statements, relations)
+            }
             Err(error) => {
-                diagnostics.push(parse_diagnostic(
+                found.push(parse_diagnostic(
                     &error,
                     path.as_deref(),
                     "could not parse test SQL",
                 ));
-                continue;
+                (Vec::new(), relations_in_text(&test.sql))
             }
         };
+        let parsed = !statements.is_empty();
 
         let mut model_targets: BTreeSet<ModelId> = BTreeSet::new();
         let mut sources: BTreeSet<crate::identity::SourceId> = BTreeSet::new();
-        for relation in extract_relations(&statements)
-            .into_iter()
-            .map(|relation| relation.name)
-        {
+        for relation in relations {
             match resolver.resolve_global(&relation) {
                 Resolution::Model(id) => {
                     model_targets.insert(id);
                 }
-                Resolution::External(source) => {
+                Resolution::External(source) if parsed => {
                     sources.insert(source);
                 }
-                Resolution::Ambiguous(candidates) => {
-                    diagnostics.push(ambiguous_diagnostic(
+                Resolution::Ambiguous(candidates) if parsed => {
+                    found.push(ambiguous_diagnostic(
                         path.as_deref(),
                         &relation,
                         &candidates,
                     ));
                 }
+                Resolution::External(_) | Resolution::Ambiguous(_) => {}
             }
         }
+        let problem = found
+            .iter()
+            .find(|problem| problem.severity == Severity::Error)
+            .map(Diagnostic::explained);
+        diagnostics.extend(found.into_iter().map(|problem| problem.of_test(&test.id)));
 
         let mut ephemerals: BTreeMap<ModelId, Query> = BTreeMap::new();
         for id in &model_targets {
@@ -947,10 +959,38 @@ fn compile_tests(
             sources: sources.into_iter().collect(),
             generated: false,
             warns: directives.warns,
+            problem,
         });
     }
     tests.sort_by(|left, right| left.id.cmp(&right.id));
     tests
+}
+
+/// The names that a query which cannot be parsed seems to read: what follows
+/// `from` or `join`, and every dotted name.
+fn relations_in_text(sql: &str) -> Vec<RelationName> {
+    let code: String = sql
+        .lines()
+        .map(|line| line.split("--").next().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut after_from = false;
+    let mut names = Vec::new();
+    for word in code
+        .split(|letter: char| !(letter.is_alphanumeric() || matches!(letter, '_' | '.' | '"')))
+        .filter(|word| !word.is_empty())
+    {
+        if after_from || word.contains('.') {
+            let parts = word
+                .replace('"', "")
+                .split('.')
+                .map(str::to_string)
+                .collect();
+            names.extend(RelationName::new(parts));
+        }
+        after_from = ["from", "join"].contains(&word.to_ascii_lowercase().as_str());
+    }
+    names
 }
 
 fn model_path(origin: &crate::model::ModelOrigin) -> Option<String> {

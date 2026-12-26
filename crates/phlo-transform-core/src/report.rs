@@ -83,6 +83,9 @@ pub struct TestSummary {
     pub targets: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// Why the test cannot run as it is written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -571,6 +574,7 @@ fn test_summary(test: &crate::compiled::CompiledTest) -> TestSummary {
             .iter()
             .map(|source| source.logical_name())
             .collect(),
+        problem: test.problem.clone(),
     }
 }
 

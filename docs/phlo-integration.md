@@ -9,7 +9,7 @@ from this CLI's JSON reports.
 
 | Command | Fields used |
 | --- | --- |
-| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, owner?, depends_on, sources, incremental?, key?, problem?}`, `tests[].{name, targets, sources, warns?}`, `sources[].name`, `diagnostics[].{severity, message, models?, path?, line?}` |
+| `list --json` | `models[].{name, namespace, materialization, target, version, path, tags, owner?, depends_on, sources, incremental?, key?, problem?}`, `tests[].{name, targets, sources, warns?, problem?}`, `sources[].name`, `diagnostics[].{severity, message, models?, test?, path?, line?}` |
 | `run --json` | `status`, `run_id`, `plan_id`, `counts`, `warnings`, `models[].{model, status, duration_ms, query_id, failure?}`, `tests[].{test, status, row_count, failure?, sql?}` |
 | `test --json` | `tests[].{test, status, row_count, failure?, sql?}` |
 | `capabilities --json` | `version`, `contract`, `adapters[]`, `features[]` |
@@ -27,8 +27,9 @@ present when a test returned rows, so a host can show them. The status of a
 
 `models[].problem` is why a model cannot be built. A host leaves such a model,
 and the models that depend on it, out of a run: a run that needs one is refused.
-A diagnostic without `models` is an error of the workspace, which stops every
-run.
+`tests[].problem` is why a test cannot run. It is reported as failed, and stops
+no model. A diagnostic without `models` and `test` is an error of the workspace,
+which stops every run.
 
 These fields are treated as a machine-facing API. Additive fields are safe;
 renames or removals need a coordinated adapter change.

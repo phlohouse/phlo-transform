@@ -7,6 +7,7 @@
 use serde::Serialize;
 
 use crate::identity::ModelId;
+use crate::model::TestId;
 
 /// Stable diagnostic codes. Treat these as public API.
 pub mod codes {
@@ -71,10 +72,13 @@ pub struct Diagnostic {
     pub code: String,
     pub severity: Severity,
     pub message: String,
-    /// The models that this is a problem of. An error of no model in
-    /// particular is one of the whole workspace.
+    /// The models that this is a problem of. An error of no model and no test
+    /// is one of the whole workspace.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// The test that this is a problem of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,6 +110,7 @@ impl Diagnostic {
             severity,
             message: message.into(),
             models: Vec::new(),
+            test: None,
             path: None,
             line: None,
             column: None,
@@ -117,6 +122,12 @@ impl Diagnostic {
     /// Say which models this is a problem of.
     pub fn of_models<'a>(mut self, models: impl IntoIterator<Item = &'a ModelId>) -> Self {
         self.models = models.into_iter().map(ModelId::logical_name).collect();
+        self
+    }
+
+    /// Say which test this is a problem of.
+    pub fn of_test(mut self, test: &TestId) -> Self {
+        self.test = Some(test.to_string());
         self
     }
 
@@ -144,6 +155,12 @@ impl Diagnostic {
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
+    }
+
+    /// Whether this is a problem of the workspace itself, and not of a model or
+    /// a test in it.
+    pub fn is_of_workspace(&self) -> bool {
+        self.models.is_empty() && self.test.is_none()
     }
 
     /// The message with its place and what it names, on one line.

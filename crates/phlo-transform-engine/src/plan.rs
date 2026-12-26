@@ -402,7 +402,7 @@ impl PlannedTest {
 }
 
 /// What a plan that goes ahead says of the models that it leaves out because
-/// they cannot be built.
+/// they cannot be built, and of the tests that cannot run.
 fn left_out(compilation: &Compilation) -> Vec<String> {
     let mut warnings: Vec<String> = compilation
         .broken
@@ -419,6 +419,11 @@ fn left_out(compilation: &Compilation) -> Vec<String> {
             "these cannot be built either, because they read such a model: {}",
             held.join(", ")
         ));
+    }
+    for test in &compilation.tests {
+        if let Some(problem) = &test.problem {
+            warnings.push(format!("test {} cannot run: {problem}", test.id));
+        }
     }
     warnings
 }
@@ -485,7 +490,7 @@ impl Plan {
             .filter(|problem| problem.severity == Severity::Error)
             .cloned()
             .partition(|problem| {
-                problem.models.is_empty()
+                problem.is_of_workspace()
                     || problem
                         .models
                         .iter()
