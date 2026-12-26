@@ -396,7 +396,10 @@ result is `warned` instead of `failed`, and nothing is blocked:
 select * from analytics.orders where amount > 10000
 ```
 
-A test that cannot run fails, with the header or without.
+A test that cannot run fails, with the header or without. That includes one that
+cannot be read, such as a file with a typing mistake: `check` fails, `test` and
+`run` report the test as failed, and the models are built. Such a test goes with
+the models that its text names.
 
 ## Selectors
 

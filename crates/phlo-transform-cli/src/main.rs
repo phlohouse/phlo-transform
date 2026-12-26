@@ -2993,13 +2993,16 @@ fn print_list_human(report: &ListReport) {
     println!("Tests ({})", report.tests.len());
     for test in &report.tests {
         println!("  {}", test.name);
+        if let Some(problem) = &test.problem {
+            println!("    cannot run: {problem}");
+        }
     }
 
     let errors: Vec<Diagnostic> = report
         .diagnostics
         .iter()
         .filter(|problem| {
-            problem.severity == phlo_transform_core::Severity::Error && problem.models.is_empty()
+            problem.severity == phlo_transform_core::Severity::Error && problem.is_of_workspace()
         })
         .cloned()
         .collect();

@@ -9303,3 +9303,53 @@ async fn a_broken_model_stops_only_the_runs_that_need_it() {
         assert!(error.to_string().contains("could not parse"), "{error}");
     }
 }
+
+#[tokio::test]
+async fn a_test_that_cannot_run_fails_and_the_models_are_built() {
+    let mut project = SemanticProject::in_memory(vec![
+        model("gold.orders", "select * from external.t"),
+        model("gold.other", "select * from external.t"),
+    ]);
+    project.tests = vec![SemanticTest {
+        id: TestId::new("typo"),
+        sql: "selec * from gold.orders".to_string(),
+        origin: ModelOrigin::in_memory(),
+    }];
+    let compilation = compile(&project);
+    let adapter = Arc::new(FakeAdapter::default());
+    let runner = Runner::new(adapter.clone(), None);
+
+    let plan = plan_all(&compilation, adapter.clone()).await;
+    let result = runner
+        .apply(&compilation, &plan, &RunOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(result.status, ExecutionStatus::Failed);
+    assert!(result
+        .models
+        .iter()
+        .all(|model| model.status == ExecutionStatus::Passed));
+    let failure = result.tests[0].failure.as_ref().unwrap();
+    assert!(failure.message.contains("could not parse"), "{failure:?}");
+
+    let alone = Selection::of(&compilation, &[ModelId::parse("gold.other").unwrap()]);
+    let plan = Planner::new(adapter.clone(), None)
+        .plan(&compilation, &alone, None, &PlanOptions::default())
+        .await
+        .unwrap();
+    let result = runner
+        .apply(&compilation, &plan, &RunOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(result.status, ExecutionStatus::Passed);
+    assert!(result.warnings.join("\n").contains("test typo cannot run"));
+
+    let outcomes = phlo_transform_engine::execute_tests(
+        adapter.as_ref(),
+        &compilation,
+        None,
+        &Default::default(),
+    )
+    .await;
+    assert_eq!(outcomes[0].status, ExecutionStatus::Failed);
+}

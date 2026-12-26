@@ -956,3 +956,51 @@ fn a_broken_model_leaves_the_others_usable() {
     let good = compilation.model(&ModelId::parse("gold.good").unwrap());
     assert!(!good.unwrap().compiled_sql.is_empty());
 }
+
+#[test]
+fn a_test_that_cannot_run_is_no_error_of_the_workspace() {
+    let compilation = compile_files(&[
+        ("transforms/gold/orders.sql", "select id from raw.t\n"),
+        ("transforms/gold/other.sql", "select id from raw.t\n"),
+        ("transforms/silver/other.sql", "select id from raw.t\n"),
+        (
+            "tests/typo.sql",
+            "-- not gold.other\nselec o.id from gold.orders o\n",
+        ),
+        ("tests/unclear.sql", "select * from other\n"),
+        ("tests/fine.sql", "select * from gold.orders where id < 0\n"),
+    ]);
+    assert!(!compilation.is_ok(), "check still fails");
+    assert_eq!(compilation.workspace_errors().count(), 0);
+    assert!(compilation.broken.is_empty());
+
+    let problems: Vec<_> = compilation
+        .errors()
+        .map(|problem| problem.test.clone().unwrap())
+        .collect();
+    assert_eq!(problems, ["typo", "unclear"]);
+    let test = |name: &str| {
+        let found = compilation
+            .tests
+            .iter()
+            .find(|test| test.id.to_string() == name);
+        found.unwrap()
+    };
+    assert_eq!(test("fine").problem, None);
+    let reason = test("typo").problem.clone().unwrap();
+    assert!(
+        reason.contains("tests/typo.sql:2: could not parse"),
+        "{reason}"
+    );
+    let targets: Vec<String> = test("typo")
+        .targets
+        .iter()
+        .map(ModelId::logical_name)
+        .collect();
+    assert_eq!(targets, ["gold.orders"]);
+    assert!(test("unclear")
+        .problem
+        .clone()
+        .unwrap()
+        .contains("ambiguous"));
+}
