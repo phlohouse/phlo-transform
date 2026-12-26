@@ -7,6 +7,9 @@ expression: compilation.diagnostics
     "code": "PARSE002",
     "severity": "error",
     "message": "directive `@id` requires a value",
+    "models": [
+      "assay.raw"
+    ],
     "path": "workflows/assay/transforms/raw.sql:1"
   }
 ]

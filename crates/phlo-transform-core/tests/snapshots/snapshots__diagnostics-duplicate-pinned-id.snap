@@ -7,6 +7,9 @@ expression: compilation.diagnostics
     "code": "PROJECT002",
     "severity": "error",
     "message": "duplicate model id `shared.thing`",
+    "models": [
+      "shared.thing"
+    ],
     "labels": [
       "workflows/assay/transforms/a.sql",
       "workflows/assay/transforms/b.sql"

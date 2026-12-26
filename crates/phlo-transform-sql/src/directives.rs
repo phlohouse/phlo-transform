@@ -238,6 +238,38 @@ pub fn parse_directives(sql: &str) -> Directives {
     directives
 }
 
+/// Directives extracted from a test's SQL text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TestDirectives {
+    /// `-- @warn`: rows that break the test are a warning and stop nothing.
+    pub warns: bool,
+    pub issues: Vec<DirectiveIssue>,
+}
+
+/// Extract directives from the raw SQL text of a test.
+pub fn parse_test_directives(sql: &str) -> TestDirectives {
+    let mut directives = TestDirectives::default();
+    for (index, line) in sql.lines().enumerate() {
+        let Some((name, value)) = parse_line(line) else {
+            continue;
+        };
+        let kind = match name.as_str() {
+            "@warn" if value.is_empty() => {
+                directives.warns = true;
+                continue;
+            }
+            "@warn" => DirectiveIssueKind::InvalidValue,
+            _ => DirectiveIssueKind::UnknownDirective,
+        };
+        directives.issues.push(DirectiveIssue {
+            kind,
+            name,
+            line: index + 1,
+        });
+    }
+    directives
+}
+
 /// Split a comma/whitespace separated column list into trimmed, non-empty names.
 fn split_columns(value: &str) -> Vec<String> {
     value
@@ -406,6 +438,21 @@ mod tests {
     fn requires_at_least_one_name_character() {
         assert!(parse_line("-- @ value").is_none());
         assert!(parse_line("-- @id value").is_some());
+    }
+
+    #[test]
+    fn a_test_says_that_it_only_warns() {
+        assert!(parse_test_directives("-- @warn\nselect 1").warns);
+        assert!(!parse_test_directives("-- warn\nselect 1").warns);
+        // A number would read as a limit, which there is not.
+        let limited = parse_test_directives("-- @warn 5\nselect 1");
+        assert!(!limited.warns);
+        assert_eq!(limited.issues[0].kind, DirectiveIssueKind::InvalidValue);
+        let misspelt = parse_test_directives("-- @wran\nselect 1");
+        assert_eq!(
+            misspelt.issues[0].kind,
+            DirectiveIssueKind::UnknownDirective
+        );
     }
 
     #[test]

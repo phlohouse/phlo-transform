@@ -2365,3 +2365,79 @@ fn partition_key_and_full_refresh_cannot_be_combined() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("cannot be used with"), "{stderr}");
 }
+
+fn write_workspace(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (path, contents) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+        std::fs::write(path, contents).expect("write file");
+    }
+    dir
+}
+
+fn in_workspace(dir: &tempfile::TempDir, args: &[&str]) -> Output {
+    let mut all = resilience_args(dir);
+    all.extend(args.iter().map(|arg| arg.to_string()));
+    run_unchecked(&all.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+#[test]
+fn a_test_run_says_why_it_ran_nothing_or_could_not() {
+    let dir = write_workspace(&[
+        ("transforms/gold/a.sql", "select 1 as id\n"),
+        ("transforms/gold/b.sql", "select 1 as id\n"),
+        ("transforms/gold/c.sql", "select 1 as id\n"),
+        (
+            "tests/same.sql",
+            "select id from gold.a except select id from gold.b\n",
+        ),
+    ]);
+    let none = in_workspace(&dir, &["test", "--select", "gold.c"]);
+    assert!(none.status.success());
+    assert!(
+        stdout(&none).contains("no tests to run"),
+        "{}",
+        stdout(&none)
+    );
+
+    assert!(in_workspace(&dir, &["run", "--select", "gold.a"])
+        .status
+        .success());
+    let early = in_workspace(&dir, &["test"]);
+    assert!(!early.status.success());
+    let text = stdout(&early);
+    assert!(
+        text.contains("blocked") && text.contains("`gold.b`, which has not been built yet"),
+        "{text}"
+    );
+}
+
+#[test]
+fn list_and_a_selected_run_work_beside_a_broken_model() {
+    let dir = write_workspace(&[
+        ("transforms/gold/a.sql", "select 1 as id\n"),
+        ("transforms/gold/bad.sql", "selec 1 as id\n"),
+        ("tests/of_a.sql", "-- @warn\nselect * from gold.a\n"),
+    ]);
+    assert!(!in_workspace(&dir, &["check"]).status.success());
+
+    let list = in_workspace(&dir, &["--json", "list"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout(&list)).expect("json");
+    assert!(report["models"][0].get("problem").is_none());
+    assert!(report["models"][1]["problem"]
+        .as_str()
+        .is_some_and(|problem| problem.contains("bad.sql")));
+    assert_eq!(report["tests"][0]["warns"], true);
+
+    let run = in_workspace(&dir, &["run", "--select", "gold.a"]);
+    let text = stdout(&run);
+    assert!(run.status.success(), "{text}");
+    assert!(text.contains("1 warned"), "{text}");
+    assert_eq!(
+        text.matches("gold.bad cannot be built").count(),
+        1,
+        "{text}"
+    );
+    assert!(in_workspace(&dir, &["test"]).status.success());
+}

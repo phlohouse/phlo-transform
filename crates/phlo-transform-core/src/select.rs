@@ -673,20 +673,17 @@ fn expand(
     included
 }
 
-/// Sort members topologically (dependencies first), falling back to logical
-/// name order for cyclic graphs.
+/// Sort members topologically (dependencies first).
 fn ordered_members(compilation: &Compilation, members: Vec<SelectedModel>) -> Vec<SelectedModel> {
     let by_name: BTreeMap<String, SelectedModel> = members
         .into_iter()
         .map(|member| (member.id.clone(), member))
         .collect();
-    match compilation.topological_order() {
-        Some(order) => order
-            .iter()
-            .filter_map(|id| by_name.get(&id.logical_name()).cloned())
-            .collect(),
-        None => by_name.into_values().collect(),
-    }
+    compilation
+        .build_order()
+        .iter()
+        .filter_map(|id| by_name.get(&id.logical_name()).cloned())
+        .collect()
 }
 
 #[cfg(test)]

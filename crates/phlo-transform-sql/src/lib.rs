@@ -15,8 +15,8 @@ pub mod parse;
 pub mod relations;
 
 pub use directives::{
-    parse_directives, DirectiveIssue, DirectiveIssueKind, Directives, IncrementalStrategy,
-    Materialization,
+    parse_directives, parse_test_directives, DirectiveIssue, DirectiveIssueKind, Directives,
+    IncrementalStrategy, Materialization, TestDirectives,
 };
 pub use parse::{is_sql_type, parse_statements, Dialect, SqlParseError};
 pub use relations::{

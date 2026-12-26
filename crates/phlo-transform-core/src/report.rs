@@ -64,6 +64,9 @@ pub struct ModelSummary {
     /// implies it).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub key: Vec<String>,
+    /// Why the model cannot be built as it is written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// A custom test in `list`.
@@ -73,6 +76,9 @@ pub struct TestSummary {
     pub name: String,
     #[serde(skip_serializing_if = "is_false")]
     pub generated: bool,
+    /// Rows that break the test are a warning (`-- @warn`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub warns: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -107,6 +113,7 @@ pub struct ListReport {
     pub sources: Vec<SourceSummary>,
     pub seeds: Vec<SeedSummary>,
     pub tests: Vec<TestSummary>,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// A column in a model's inferred schema.
@@ -255,7 +262,14 @@ impl Compilation {
     }
 
     pub fn list_report(&self) -> ListReport {
-        let models = self.models.iter().map(model_summary).collect();
+        let models = self
+            .models
+            .iter()
+            .map(|model| ModelSummary {
+                problem: self.broken.get(&model.id).cloned(),
+                ..model_summary(model)
+            })
+            .collect();
         let sources = self
             .sources()
             .iter()
@@ -279,6 +293,7 @@ impl Compilation {
             sources,
             seeds,
             tests,
+            diagnostics: self.diagnostics.clone(),
         }
     }
 
@@ -536,6 +551,7 @@ fn model_summary(model: &CompiledModel) -> ModelSummary {
                 crate::semantic::Assertion::NotNull { .. } => None,
             })
             .unwrap_or_default(),
+        problem: None,
     }
 }
 
@@ -544,6 +560,7 @@ fn test_summary(test: &crate::compiled::CompiledTest) -> TestSummary {
         id: test.id.uri(),
         name: test.id.to_string(),
         generated: test.generated,
+        warns: test.warns,
         targets: test
             .targets
             .iter()

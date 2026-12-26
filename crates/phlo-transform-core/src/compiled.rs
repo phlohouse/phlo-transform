@@ -1,7 +1,9 @@
 //! Compiled workspace output.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+use phlo_transform_sql::Materialization;
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::graph::{Dependency, TransformGraph};
@@ -115,9 +117,16 @@ pub struct CompiledTest {
     pub sources: Vec<SourceId>,
     /// True when the test was generated from assertions/contracts.
     pub generated: bool,
+    /// Rows that break the test are a warning (`-- @warn`).
+    pub warns: bool,
 }
 
 impl CompiledTest {
+    /// Whether the test reads no model, only what models are built from.
+    pub fn reads_only_sources(&self) -> bool {
+        self.targets.is_empty()
+    }
+
     pub fn path_display(&self) -> Option<String> {
         self.origin
             .path
@@ -148,6 +157,8 @@ pub struct Compilation {
     /// carries an empty graph.
     pub lineage: crate::lineage::LineageGraph,
     pub diagnostics: Vec<Diagnostic>,
+    /// The models that cannot be built as they are written, and why.
+    pub broken: BTreeMap<ModelId, String>,
     index: BTreeMap<ModelId, usize>,
     test_index: BTreeMap<TestId, usize>,
 }
@@ -184,6 +195,7 @@ impl Compilation {
             graph,
             lineage: crate::lineage::LineageGraph::default(),
             diagnostics,
+            broken: BTreeMap::new(),
             index,
             test_index,
         }
@@ -201,6 +213,72 @@ impl Compilation {
         self.diagnostics
             .iter()
             .filter(|diagnostic| diagnostic.severity == Severity::Error)
+    }
+
+    /// Errors that are not one model's own, such as a test that cannot be read.
+    /// Nothing can be built with one of these.
+    pub fn workspace_errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.errors()
+            .filter(|diagnostic| diagnostic.models.is_empty())
+    }
+
+    /// The models that build on a broken one, without the broken ones.
+    pub fn held_back(&self) -> BTreeSet<ModelId> {
+        let mut held = BTreeSet::new();
+        let mut waiting: Vec<ModelId> = self.broken.keys().cloned().collect();
+        while let Some(id) = waiting.pop() {
+            for reader in self.dependents(&id) {
+                if !self.broken.contains_key(&reader) && held.insert(reader.clone()) {
+                    waiting.push(reader);
+                }
+            }
+        }
+        held
+    }
+
+    /// A model and the ephemeral models that its SQL includes.
+    pub fn inlined(&self, id: &ModelId) -> Vec<&CompiledModel> {
+        let mut found: Vec<&CompiledModel> = self.model(id).into_iter().collect();
+        let mut next = 0;
+        while let Some(model) = found.get(next).copied() {
+            next += 1;
+            for dependency in model.model_dependencies() {
+                match self.model(dependency) {
+                    Some(read)
+                        if read.config.materialization == Materialization::Ephemeral
+                            && !found.iter().any(|known| known.id == read.id) =>
+                    {
+                        found.push(read)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        found
+    }
+
+    /// The sources that a model reads, itself or in an ephemeral model.
+    pub fn sources_read(&self, id: &ModelId) -> BTreeSet<&SourceId> {
+        self.inlined(id)
+            .into_iter()
+            .flat_map(CompiledModel::source_dependencies)
+            .collect()
+    }
+
+    /// The tests that go with `models`: those that read only models among them,
+    /// and those that read only sources, one of which one of `models` reads.
+    /// With every model that is every test.
+    pub fn tests_with(&self, models: &BTreeSet<ModelId>) -> Vec<&CompiledTest> {
+        let every = self.models.iter().all(|model| models.contains(&model.id));
+        let read: BTreeSet<&SourceId> =
+            models.iter().flat_map(|id| self.sources_read(id)).collect();
+        self.tests
+            .iter()
+            .filter(|test| match test.reads_only_sources() {
+                true => every || test.sources.iter().any(|source| read.contains(source)),
+                false => test.targets.iter().all(|target| models.contains(target)),
+            })
+            .collect()
     }
 
     pub fn model(&self, id: &ModelId) -> Option<&CompiledModel> {
@@ -251,9 +329,14 @@ impl Compilation {
         self.graph.source_ids()
     }
 
-    /// Topological model order, or `None` when a cycle exists.
-    pub fn topological_order(&self) -> Option<Vec<ModelId>> {
-        self.graph.topological_order()
+    /// Every model, dependencies first. Models that a cycle leaves without an
+    /// order come last, by name.
+    pub fn build_order(&self) -> Vec<ModelId> {
+        let mut order = self.graph.order_outside_cycles();
+        let placed: BTreeSet<ModelId> = order.iter().cloned().collect();
+        let left = self.graph.model_ids().into_iter();
+        order.extend(left.filter(|id| !placed.contains(id)));
+        order
     }
 
     pub fn dependencies(&self, id: &ModelId) -> Vec<Dependency> {

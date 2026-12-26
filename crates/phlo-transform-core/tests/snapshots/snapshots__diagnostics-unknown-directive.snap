@@ -7,6 +7,9 @@ expression: compilation.diagnostics
     "code": "PARSE003",
     "severity": "warning",
     "message": "unknown directive `@resource`",
+    "models": [
+      "assay.raw"
+    ],
     "path": "workflows/assay/transforms/raw.sql:1"
   }
 ]

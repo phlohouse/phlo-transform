@@ -33,8 +33,9 @@ impl AdapterError {
 pub enum EngineError {
     #[error(transparent)]
     Adapter(#[from] AdapterError),
-    #[error("workspace did not compile; fix the reported diagnostics first")]
-    Compilation,
+    /// A planned model, or the workspace itself, has errors.
+    #[error("cannot run, the workspace has errors: {}", render_diagnostics(.0))]
+    Compilation(Vec<Diagnostic>),
     /// A workspace or materialised Git tree failed to load or compile —
     /// carries the diagnostics so callers can report them in their own
     /// format (CLI diagnostic rendering, API error payloads).

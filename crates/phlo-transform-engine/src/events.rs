@@ -18,6 +18,8 @@ pub enum ExecutionStatus {
     Running,
     Passed,
     Failed,
+    /// A `-- @warn` test found rows that break it. That stops nothing.
+    Warned,
     Skipped,
     /// Reused from a prior successful execution or a compatible
     /// materialisation — no work was done this run.
@@ -32,6 +34,7 @@ impl ExecutionStatus {
             self,
             ExecutionStatus::Passed
                 | ExecutionStatus::Failed
+                | ExecutionStatus::Warned
                 | ExecutionStatus::Skipped
                 | ExecutionStatus::Cached
                 | ExecutionStatus::Blocked
@@ -55,6 +58,7 @@ impl ExecutionStatus {
             ExecutionStatus::Running => "running",
             ExecutionStatus::Passed => "passed",
             ExecutionStatus::Failed => "failed",
+            ExecutionStatus::Warned => "warned",
             ExecutionStatus::Skipped => "skipped",
             ExecutionStatus::Cached => "cached",
             ExecutionStatus::Blocked => "blocked",

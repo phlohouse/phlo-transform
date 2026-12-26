@@ -508,10 +508,9 @@ pub async fn compile_for_catalog(
     adapter: Option<&dyn Adapter>,
     enrich: bool,
 ) -> Result<Compilation, EngineError> {
-    let label = workspace_root.display().to_string();
     let mut project =
         load_project(workspace_root).map_err(|diagnostics| EngineError::FailedDiagnostics {
-            label: label.clone(),
+            label: workspace_root.display().to_string(),
             problem: "cannot load",
             diagnostics,
         })?;
@@ -521,7 +520,7 @@ pub async fn compile_for_catalog(
         project.defaults.catalog = Some(catalog.to_string());
     }
     let base = compile(&project);
-    let compiled = match (enrich, adapter) {
+    Ok(match (enrich, adapter) {
         (true, Some(adapter)) => {
             enrich_sources(
                 adapter,
@@ -533,15 +532,7 @@ pub async fn compile_for_catalog(
             .await
         }
         _ => base,
-    };
-    if !compiled.is_ok() {
-        return Err(EngineError::FailedDiagnostics {
-            label,
-            problem: "does not compile cleanly",
-            diagnostics: compiled.diagnostics.clone(),
-        });
-    }
-    Ok(compiled)
+    })
 }
 
 /// Recompile with external source schemas and source states observed through

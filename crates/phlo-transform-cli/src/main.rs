@@ -830,8 +830,8 @@ fn run_list(
 }
 
 /// Scope a list report to a resolved selection: the selected models, the
-/// sources they read, the seeds backing those sources, and tests whose
-/// targets are all in the selection.
+/// sources they read, the seeds backing those sources, and the tests that go
+/// with them.
 fn filter_list_report(compilation: &Compilation, report: &mut ListReport, selection: &Selection) {
     let members: std::collections::BTreeSet<&str> = selection
         .members
@@ -841,13 +841,12 @@ fn filter_list_report(compilation: &Compilation, report: &mut ListReport, select
     report
         .models
         .retain(|model| members.contains(model.name.as_str()));
-    report.tests.retain(|test| {
-        !test.targets.is_empty()
-            && test
-                .targets
-                .iter()
-                .all(|target| members.contains(target.as_str()))
-    });
+    let tests: std::collections::BTreeSet<String> = compilation
+        .tests_with(&selection.ids().into_iter().collect())
+        .into_iter()
+        .map(|test| test.id.to_string())
+        .collect();
+    report.tests.retain(|test| tests.contains(&test.id));
     let mut sources: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for member in &selection.members {
         if let Ok(id) = ModelId::parse(&member.id) {
@@ -932,7 +931,7 @@ fn run_inspect(cli: &Cli, compilation: &Compilation, model: &str) -> Result<Exit
     }
 }
 
-/// Diagnostics whose path is the model's source file.
+/// Diagnostics of the model: its own, and those of its source file.
 fn model_diagnostics(compilation: &Compilation, report: &InspectReport) -> Vec<Diagnostic> {
     let Some(path) = report.model.path.as_deref() else {
         return Vec::new();
@@ -940,7 +939,10 @@ fn model_diagnostics(compilation: &Compilation, report: &InspectReport) -> Vec<D
     compilation
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.path.as_deref() == Some(path))
+        .filter(|diagnostic| {
+            diagnostic.path.as_deref() == Some(path)
+                || diagnostic.models.contains(&report.model.name)
+        })
         .cloned()
         .collect()
 }
@@ -1983,7 +1985,7 @@ async fn run_apply(
     spawn_ctrl_c_listener(cancel.clone());
     let runner = Runner::new(adapter, state.clone());
     let options = run_options(cli, cancel);
-    let result = runner
+    let mut result = runner
         .apply(compilation, &plan, &options)
         .await
         .map_err(|error| error.to_string())?;
@@ -1999,6 +2001,10 @@ async fn run_apply(
     } else {
         if convenience_run {
             print_plan_human(&plan);
+            // The plan above already says these.
+            result
+                .warnings
+                .retain(|warning| !plan.warnings.contains(warning));
         }
         print_run_human(&result);
     }
@@ -2017,18 +2023,19 @@ async fn run_test(
     git: Option<&GitChanges>,
 ) -> Result<ExitCode, String> {
     let adapter = build_adapter(cli)?;
-    // A test runs when every model it reads is selected; tests that only
-    // read sources are left to unrestricted runs. The execution loop is
-    // shared with the daemon's test operation.
-    let members: Option<std::collections::BTreeSet<String>> = if set.is_unrestricted() {
+    let problems: Vec<Diagnostic> = compilation.workspace_errors().cloned().collect();
+    if !problems.is_empty() {
+        return Err(phlo_transform_engine::EngineError::Compilation(problems).to_string());
+    }
+    // The tests of a run over the same models. The execution loop is shared
+    // with the daemon's test operation.
+    let members: Option<std::collections::BTreeSet<ModelId>> = if set.is_unrestricted() {
         None
     } else {
-        let selection = resolve(cli, compilation, set, git)?;
         Some(
-            selection
-                .members
-                .iter()
-                .map(|member| member.id.clone())
+            resolve(cli, compilation, set, git)?
+                .ids()
+                .into_iter()
                 .collect(),
         )
     };
@@ -2036,17 +2043,25 @@ async fn run_test(
     spawn_ctrl_c_listener(cancel.clone());
     let results = phlo_transform_engine::execute_tests(
         adapter.as_ref(),
-        &compilation.tests,
+        compilation,
         members.as_ref(),
         &cancel,
     )
     .await;
-    let failed = results
-        .iter()
-        .any(|result| result.status == ExecutionStatus::Failed);
+    let failed = results.iter().any(|result| {
+        !matches!(
+            result.status,
+            ExecutionStatus::Passed | ExecutionStatus::Warned
+        )
+    });
 
     if cli.json {
         print_json(&TestReport { tests: results })?;
+    } else if results.is_empty() {
+        match set.is_unrestricted() {
+            true => println!("no tests to run: the workspace has none"),
+            false => println!("no tests to run: no test reads only what is selected"),
+        }
     } else {
         for result in &results {
             println!(
@@ -2954,6 +2969,9 @@ fn print_list_human(report: &ListReport) {
             "  {:<28} [{}] {}{}",
             model.name, model.materialization, model.target, suffix
         );
+        if let Some(problem) = &model.problem {
+            println!("  {:<28} cannot be built: {problem}", "");
+        }
     }
 
     println!();
@@ -2975,6 +2993,19 @@ fn print_list_human(report: &ListReport) {
     println!("Tests ({})", report.tests.len());
     for test in &report.tests {
         println!("  {}", test.name);
+    }
+
+    let errors: Vec<Diagnostic> = report
+        .diagnostics
+        .iter()
+        .filter(|problem| {
+            problem.severity == phlo_transform_core::Severity::Error && problem.models.is_empty()
+        })
+        .cloned()
+        .collect();
+    if !errors.is_empty() {
+        println!();
+        render_diagnostics(&errors);
     }
 }
 
@@ -3198,9 +3229,18 @@ fn print_run_human(result: &RunResult) {
     println!("{} skipped", counts.skipped);
     println!("{} cached", counts.cached);
     println!("{} failed", counts.failed);
+    if counts.warned > 0 {
+        println!("{} warned", counts.warned);
+    }
     println!("{} blocked", counts.blocked);
     println!("{} cancelled", counts.cancelled);
     println!();
+    for warning in &result.warnings {
+        println!("warning: {warning}");
+    }
+    if !result.warnings.is_empty() {
+        println!();
+    }
     for seed in &result.seeds {
         println!(
             "  {:<8} {:<28} {}",

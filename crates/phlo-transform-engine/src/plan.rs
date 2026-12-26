@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 
 use phlo_transform_core::graph::Dependency;
 use phlo_transform_core::{
-    classify_schema_change, Compilation, CompiledModel, DataType, Diagnostic, GitChanges,
-    IncrementalStrategy, Materialization, ModelId, Nullability, Relation, SchemaChangeSafety,
-    SchemaColumn, SelectedModel, Selection, SourceId, UNOBSERVED,
+    classify_schema_change, Compilation, CompiledModel, CompiledTest, DataType, Diagnostic,
+    GitChanges, IncrementalStrategy, Materialization, ModelId, Nullability, Relation,
+    SchemaChangeSafety, SchemaColumn, SelectedModel, Selection, Severity, SourceId, UNOBSERVED,
 };
 
 use crate::adapter::Adapter;
@@ -374,8 +374,53 @@ pub struct PlannedTest {
     pub id: String,
     #[serde(skip_serializing_if = "is_false")]
     pub generated: bool,
+    /// Rows that break the test are a warning (`-- @warn`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub warns: bool,
     pub targets: Vec<String>,
     pub sources: Vec<String>,
+}
+
+impl PlannedTest {
+    pub(crate) fn of(test: &CompiledTest) -> Self {
+        Self {
+            id: test.id.to_string(),
+            generated: test.generated,
+            warns: test.warns,
+            targets: test
+                .targets
+                .iter()
+                .map(|target| target.logical_name())
+                .collect(),
+            sources: test
+                .sources
+                .iter()
+                .map(|source| source.logical_name())
+                .collect(),
+        }
+    }
+}
+
+/// What a plan that goes ahead says of the models that it leaves out because
+/// they cannot be built.
+fn left_out(compilation: &Compilation) -> Vec<String> {
+    let mut warnings: Vec<String> = compilation
+        .broken
+        .iter()
+        .map(|(id, reason)| format!("{} cannot be built: {reason}", id.logical_name()))
+        .collect();
+    let held: Vec<String> = compilation
+        .held_back()
+        .iter()
+        .map(ModelId::logical_name)
+        .collect();
+    if !held.is_empty() {
+        warnings.push(format!(
+            "these cannot be built either, because they read such a model: {}",
+            held.join(", ")
+        ));
+    }
+    warnings
 }
 
 /// How the resolved selection shaped this plan.
@@ -404,7 +449,8 @@ pub struct Plan {
     pub environment: Option<String>,
     pub adapter: String,
     pub compiler_semantics_version: String,
-    /// True when compilation errors block execution.
+    /// True when compilation errors block execution: those of the planned
+    /// models, or of the workspace as a whole.
     pub blocked: bool,
     /// What was asked for beyond the selection, so that a resumed or retried
     /// run asks for the same.
@@ -427,6 +473,31 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// The errors that block this plan.
+    pub(crate) fn check_not_blocked(&self) -> Result<(), EngineError> {
+        if !self.blocked {
+            return Ok(());
+        }
+        let planned: BTreeSet<&str> = self.models.iter().map(|model| model.id.as_str()).collect();
+        let (own, other): (Vec<Diagnostic>, Vec<Diagnostic>) = self
+            .diagnostics
+            .iter()
+            .filter(|problem| problem.severity == Severity::Error)
+            .cloned()
+            .partition(|problem| {
+                problem.models.is_empty()
+                    || problem
+                        .models
+                        .iter()
+                        .any(|name| planned.contains(name.as_str()))
+            });
+        // An ephemeral model is not planned, but it can be what is broken.
+        Err(EngineError::Compilation(match own.is_empty() {
+            true => other,
+            false => own,
+        }))
+    }
+
     pub fn model_count(&self) -> usize {
         self.models.len()
     }
@@ -502,10 +573,13 @@ impl Planner {
         options: &PlanOptions,
     ) -> Result<Plan, EngineError> {
         options.validate()?;
-        let blocked = !compilation.is_ok();
         let excluded = selection.excluded_ids();
         let member_ids: BTreeSet<ModelId> = selection.ids().into_iter().collect();
         let planned_ids = dependency_closure_excluding(compilation, &member_ids, &excluded);
+        let blocked = compilation.workspace_errors().next().is_some()
+            || planned_ids
+                .iter()
+                .any(|id| compilation.broken.contains_key(id));
         // `Selection::get` scans members linearly — fine once, quadratic in
         // this loop. Index by logical name so per-model membership lookups
         // stay O(log n).
@@ -520,8 +594,7 @@ impl Planner {
         // Ephemeral models are inlined into their dependents at compile time
         // and never produce a relation, so they are not planned or executed.
         let order: Vec<ModelId> = compilation
-            .topological_order()
-            .unwrap_or_else(|| planned_ids.iter().cloned().collect())
+            .build_order()
             .into_iter()
             .filter(|id| planned_ids.contains(id))
             .filter(|id| {
@@ -553,14 +626,9 @@ impl Planner {
         }
         // Seed-owned generated tests also need the seed loaded: a test that
         // reads a seed relation must not run against a stale or missing table.
-        for test in &compilation.tests {
-            if test
-                .targets
-                .iter()
-                .all(|target| planned_ids.contains(target))
-            {
-                seed_sources.extend(test.sources.iter());
-            }
+        let planned_tests = compilation.tests_with(&planned_ids);
+        for test in &planned_tests {
+            seed_sources.extend(test.sources.iter());
         }
         for source in seed_sources {
             let relation = relation_for_source(source, default_catalog, default_schema);
@@ -641,7 +709,10 @@ impl Planner {
         // already materialised. That is only valid when a materialisation
         // actually exists — otherwise the plan would schedule a model that
         // reads a relation that does not exist.
-        let mut warnings = Vec::new();
+        let mut warnings = match blocked {
+            true => Vec::new(),
+            false => left_out(compilation),
+        };
         for id in &planned_ids {
             let Some(model) = compilation.model(id) else {
                 continue;
@@ -1129,29 +1200,7 @@ impl Planner {
             )));
         }
 
-        let tests = compilation
-            .tests
-            .iter()
-            .filter(|test| {
-                test.targets
-                    .iter()
-                    .all(|target| planned_ids.contains(target))
-            })
-            .map(|test| PlannedTest {
-                id: test.id.to_string(),
-                generated: test.generated,
-                targets: test
-                    .targets
-                    .iter()
-                    .map(|target| target.logical_name())
-                    .collect(),
-                sources: test
-                    .sources
-                    .iter()
-                    .map(|source| source.logical_name())
-                    .collect(),
-            })
-            .collect();
+        let tests = planned_tests.into_iter().map(PlannedTest::of).collect();
 
         let plan_selection = PlanSelection {
             terms: selection.terms.clone(),

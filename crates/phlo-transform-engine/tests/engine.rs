@@ -9097,3 +9097,209 @@ async fn a_retry_asks_for_what_the_failed_run_asked_for() {
     let sqls = adapter.write_sqls.lock().unwrap();
     assert!(sqls[0].contains("= DATE '2026-09-10'"), "{sqls:?}");
 }
+
+fn test(name: &str, sql: &str) -> SemanticTest {
+    SemanticTest {
+        id: TestId::new(name),
+        sql: sql.to_string(),
+        origin: ModelOrigin::in_memory(),
+    }
+}
+
+/// Plan and run every model with its tests.
+async fn run_with_tests(
+    adapter: Arc<FakeAdapter>,
+    state: Arc<SqliteStateStore>,
+    compilation: &Compilation,
+    environment: &str,
+) -> RunResult {
+    let environment = Some(environment.to_string());
+    let plan = plan_all_with_state(
+        compilation,
+        adapter.clone(),
+        state.clone(),
+        environment.clone(),
+    )
+    .await;
+    let options = RunOptions {
+        environment,
+        ..RunOptions::default()
+    };
+    Runner::new(adapter, Some(state))
+        .apply(compilation, &plan, &options)
+        .await
+        .unwrap()
+}
+
+fn status_of(result: &RunResult, name: &str) -> ExecutionStatus {
+    model_result(result, name).status
+}
+
+/// Rows found by a `-- @warn` test are reported and stop nothing.
+#[tokio::test]
+async fn a_warning_test_does_not_fail_the_run() {
+    let mut project = SemanticProject::in_memory(vec![
+        model("gold.a", "select * from external.t"),
+        model("gold.b", "select * from gold.a"),
+    ]);
+    project.tests = vec![
+        test("of_a", "-- @warn\nselect * from gold.a where x < 0"),
+        test(
+            "of_source",
+            "-- @warn\nselect * from external.t where x < 0",
+        ),
+    ];
+    let compilation = compile(&project);
+    let adapter = Arc::new(FakeAdapter::default());
+    adapter.set_test_rows(2);
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let result = run_with_tests(adapter, state.clone(), &compilation, "dev").await;
+
+    assert_eq!(result.status, ExecutionStatus::Passed);
+    assert_eq!(status_of(&result, "gold.b"), ExecutionStatus::Passed);
+    assert_eq!(result.counts.warned, 2);
+    assert_eq!(result.counts.failed, 0);
+    for test in &result.tests {
+        assert_eq!(test.status, ExecutionStatus::Warned);
+        assert_eq!(
+            test.failure.as_ref().unwrap().message,
+            "test returned 2 row(s)"
+        );
+        assert!(test.sql.is_some());
+    }
+    let recorded = state.test_runs(&result.run_id).unwrap();
+    assert!(recorded
+        .iter()
+        .all(|record| record.status == ExecutionStatus::Warned));
+}
+
+/// A test over sources runs with the models that read them, before them.
+#[tokio::test]
+async fn a_failed_source_test_blocks_the_models_that_read_the_source() {
+    let mut shared = model("gold.shared", "select * from external.t");
+    shared.config.materialization = Materialization::Ephemeral;
+    let mut project = SemanticProject::in_memory(vec![
+        shared,
+        model("gold.a", "select * from gold.shared"),
+        model("gold.b", "select * from gold.a"),
+        model("gold.other", "select * from external.u"),
+    ]);
+    project.tests = vec![test("of_source", "select * from external.t where x < 0")];
+    let compilation = compile(&project);
+    assert!(compilation.is_ok(), "{:?}", compilation.diagnostics);
+    let adapter = Arc::new(FakeAdapter::default());
+    adapter.set_test_rows(1);
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+
+    let result = run_with_tests(adapter.clone(), state.clone(), &compilation, "dev").await;
+    assert_eq!(result.status, ExecutionStatus::Failed);
+    assert_eq!(status_of(&result, "gold.a"), ExecutionStatus::Blocked);
+    assert_eq!(status_of(&result, "gold.b"), ExecutionStatus::Blocked);
+    assert_eq!(status_of(&result, "gold.other"), ExecutionStatus::Passed);
+    let reason = &model_result(&result, "gold.a").failure.as_ref().unwrap();
+    assert!(
+        reason.message.contains("of_source") && reason.message.contains("1 row"),
+        "{}",
+        reason.message
+    );
+
+    // Models that read other sources do not wait for it.
+    let ids = [ModelId::parse("gold.other").unwrap()];
+    let plan = Planner::new(adapter.clone(), None)
+        .plan(
+            &compilation,
+            &Selection::of(&compilation, &ids),
+            None,
+            &PlanOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert!(plan.tests.is_empty());
+
+    adapter.set_test_rows(0);
+    let options = RunOptions {
+        environment: Some("dev".to_string()),
+        ..RunOptions::default()
+    };
+    let retry = Runner::new(adapter, Some(state))
+        .retry_failed(&compilation, &result.run_id, &options)
+        .await
+        .unwrap();
+    assert_eq!(retry.status, ExecutionStatus::Passed);
+    assert_eq!(status_of(&retry, "gold.b"), ExecutionStatus::Passed);
+    assert_eq!(retry.tests.len(), 1);
+}
+
+/// A failed source test that no model waits for is retried by itself.
+#[tokio::test]
+async fn a_source_test_without_a_reader_can_be_retried() {
+    let mut project = SemanticProject::in_memory(vec![model("gold.a", "select 1 as id")]);
+    project.tests = vec![test("of_source", "select * from external.t where x < 0")];
+    let compilation = compile(&project);
+    let adapter = Arc::new(FakeAdapter::default());
+    adapter.set_test_rows(1);
+    let state = Arc::new(SqliteStateStore::in_memory().unwrap());
+    let result = run_with_tests(adapter.clone(), state.clone(), &compilation, "dev").await;
+    assert_eq!(result.status, ExecutionStatus::Failed);
+
+    adapter.set_test_rows(0);
+    let options = RunOptions {
+        environment: Some("dev".to_string()),
+        ..RunOptions::default()
+    };
+    let retry = Runner::new(adapter, Some(state))
+        .retry_failed(&compilation, &result.run_id, &options)
+        .await
+        .unwrap();
+    assert_eq!(retry.status, ExecutionStatus::Passed);
+    assert_eq!(retry.tests.len(), 1);
+}
+
+/// One model that does not compile stops only a run that needs it.
+#[tokio::test]
+async fn a_broken_model_stops_only_the_runs_that_need_it() {
+    let project = SemanticProject::in_memory(vec![
+        model("gold.good", "select * from external.t"),
+        model("gold.bad", "selec * from external.t"),
+        model("gold.on_bad", "select * from gold.bad"),
+    ]);
+    let compilation = compile(&project);
+    let adapter = Arc::new(FakeAdapter::default());
+    let runner = Runner::new(adapter.clone(), None);
+    let plan_of = |name: &str| {
+        let selection = Selection::of(&compilation, &[ModelId::parse(name).unwrap()]);
+        let planner = Planner::new(adapter.clone(), None);
+        let compilation = compilation.clone();
+        async move {
+            planner
+                .plan(&compilation, &selection, None, &PlanOptions::default())
+                .await
+                .unwrap()
+        }
+    };
+
+    let result = runner
+        .apply(
+            &compilation,
+            &plan_of("gold.good").await,
+            &RunOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.status, ExecutionStatus::Passed);
+    let warnings = result.warnings.join("\n");
+    assert!(
+        warnings.contains("gold.bad cannot be built") && warnings.contains("gold.on_bad"),
+        "{warnings}"
+    );
+
+    let all = plan_all(&compilation, adapter.clone()).await;
+    for plan in [plan_of("gold.on_bad").await, all] {
+        assert!(plan.blocked);
+        let error = runner
+            .apply(&compilation, &plan, &RunOptions::default())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("could not parse"), "{error}");
+    }
+}

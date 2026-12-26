@@ -143,13 +143,24 @@ pub fn evaluate_gates(input: &GateInput) -> GateReport {
         .iter()
         .filter(|record| record.status == ExecutionStatus::Failed)
         .collect();
+    let warned = input
+        .test_runs
+        .iter()
+        .filter(|record| record.status == ExecutionStatus::Warned)
+        .count();
     if input.run.is_none() {
         results.push(gate("tests", false, "no run to audit".to_string()));
     } else if failed_tests.is_empty() {
         results.push(gate(
             "tests",
             true,
-            format!("{} tests passed", input.test_runs.len()),
+            match warned {
+                0 => format!("{} tests passed", input.test_runs.len()),
+                _ => format!(
+                    "{} tests passed, {warned} warned",
+                    input.test_runs.len() - warned
+                ),
+            },
         ));
     } else {
         results.push(gate(

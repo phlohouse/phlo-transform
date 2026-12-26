@@ -4483,6 +4483,24 @@ fn merged_test_args(args: &Mapping) -> Mapping {
     merged
 }
 
+/// Whether a dbt test only warns: `severity: warn`, on the test or in its
+/// `config:`.
+fn only_warns(args: &Mapping) -> bool {
+    let key = Value::String("severity".into());
+    args.get(&key)
+        .or_else(|| args.get(Value::String("config".into()))?.get(&key))
+        .and_then(Value::as_str)
+        .is_some_and(|severity| severity.eq_ignore_ascii_case("warn"))
+}
+
+/// The text of an emitted test file.
+fn test_contents(sql: &str, warns: bool) -> String {
+    match warns {
+        true => format!("-- @warn\n{sql}\n"),
+        false => format!("{sql}\n"),
+    }
+}
+
 /// Convert one generic test entry (string or `{name: {args}}`) into either a
 /// native directive, a generated `tests/` file, or a review issue.
 fn translate_generic_test(
@@ -4520,6 +4538,7 @@ fn translate_generic_test(
         _ => (name, None),
     };
     let issues_before = outcome.issues.len();
+    let warns = only_warns(&args);
 
     let where_clause = args
         .get(Value::String("where".into()))
@@ -4542,7 +4561,7 @@ fn translate_generic_test(
         );
         ctx.generated_tests.push(EmittedFile {
             rel_path: file_name,
-            contents: format!("{body}\n"),
+            contents: test_contents(&body, warns),
         });
         outcome.transformations.push(format!(
             "{kind} test on `{}` emitted as a native test",
@@ -4585,6 +4604,16 @@ fn translate_generic_test(
                     outcome
                         .transformations
                         .push(format!("not_null test on `{column}` folded into @key"));
+                    break 'dispatch;
+                }
+                if warns {
+                    // The directive's own test fails.
+                    test_file(
+                        ctx,
+                        outcome,
+                        "not_null",
+                        format!("select * from {model_logical} where \"{column}\" is null"),
+                    );
                     break 'dispatch;
                 }
                 directives.push(format!("-- @not-null {column}"));
@@ -4915,10 +4944,10 @@ fn emit_source_tests(
     let name = format!("{source}__{table}");
     let table_value = info.table.clone();
 
-    let emit = |ctx: &mut Context, kind: &str, sql: String| {
+    let emit = |ctx: &mut Context, args: &Mapping, kind: &str, sql: String| {
         ctx.generated_tests.push(EmittedFile {
             rel_path: format!("tests/generated/{name}__{kind}.sql"),
-            contents: format!("{sql}\n"),
+            contents: test_contents(&sql, only_warns(args)),
         });
     };
 
@@ -4948,6 +4977,7 @@ fn emit_source_tests(
                 match test_name.as_str() {
                     "unique" => emit(
                         ctx,
+                        &args,
                         &format!("{column_name}__unique"),
                         format!(
                             "select \"{column_name}\", count(*) as n from {relation} group by \"{column_name}\" having count(*) > 1"
@@ -4955,6 +4985,7 @@ fn emit_source_tests(
                     ),
                     "not_null" => emit(
                         ctx,
+                        &args,
                         &format!("{column_name}__not_null"),
                         format!(
                             "select * from {relation} where \"{column_name}\" is null"
@@ -4976,6 +5007,7 @@ fn emit_source_tests(
                         match values {
                             Some(values) => emit(
                                 ctx,
+                                &args,
                                 &format!("{column_name}__accepted_values"),
                                 format!(
                                     "select * from {relation} where \"{column_name}\" not in ({values})"
@@ -5068,12 +5100,21 @@ fn translate_singular_test(test: &crate::project::DbtSqlFile, ctx: &Context) -> 
     if !outcome.issues.is_empty() {
         outcome.classification = Classification::Review;
     }
-    if !lowered.config.is_empty() {
+    let warns = lowered.config.iter().any(|(key, value)| {
+        key == "severity"
+            && matches!(value, Lit::Str(severity) if severity.eq_ignore_ascii_case("warn"))
+    });
+    if lowered
+        .config
+        .iter()
+        .any(|(key, _)| !warns || key != "severity")
+    {
         outcome.notes.push(format!(
             "dropped test config: {}",
             lowered
                 .config
                 .iter()
+                .filter(|(key, _)| !warns || key != "severity")
                 .map(|(key, _)| key.clone())
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -5086,6 +5127,9 @@ fn translate_singular_test(test: &crate::project::DbtSqlFile, ctx: &Context) -> 
         test.stem,
         display(&test.rel_path)
     ));
+    if warns {
+        file.push_str("-- @warn\n");
+    }
     file.push_str(lowered.sql.trim_start_matches(['\n', ' ', '\t']));
     if !file.ends_with('\n') {
         file.push('\n');
