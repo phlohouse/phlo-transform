@@ -8,16 +8,16 @@ expression: stdout(&output)
   "workspace_root": "fixtures/basic-multi-root",
   "roots": [
     {
-      "path": "workflows/assay/transforms",
+      "path": "domains/assay/transform",
       "namespace": "assay",
       "strategy": "fixed",
-      "kind": "workflow"
+      "kind": "domain"
     },
     {
-      "path": "workflows/reporting/transforms",
+      "path": "domains/reporting/transform",
       "namespace": "reporting",
       "strategy": "fixed",
-      "kind": "workflow"
+      "kind": "domain"
     }
   ],
   "model_count": 3,

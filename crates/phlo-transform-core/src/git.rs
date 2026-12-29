@@ -423,7 +423,7 @@ enum PathKind {
     RootConfig,
     /// `seeds/**/*.csv`.
     Seed,
-    /// `tests/**/*.sql`.
+    /// `tests/**/*.sql` and `domains/*/checks/**/*.sql`.
     Test,
     /// A `.sql` file that could be a model.
     Model,
@@ -434,6 +434,11 @@ enum PathKind {
     Other,
 }
 
+fn is_domain_check(path: &str) -> bool {
+    let mut parts = path.split('/');
+    parts.next() == Some("domains") && parts.nth(1) == Some("checks")
+}
+
 fn classify(path: &str) -> PathKind {
     let name = path.rsplit('/').next().unwrap_or(path);
     if path.starts_with(".phlo/") {
@@ -442,7 +447,7 @@ fn classify(path: &str) -> PathKind {
         PathKind::RootConfig
     } else if path.starts_with("seeds/") && path.ends_with(".csv") {
         PathKind::Seed
-    } else if path.starts_with("tests/") && path.ends_with(".sql") {
+    } else if path.ends_with(".sql") && (path.starts_with("tests/") || is_domain_check(path)) {
         PathKind::Test
     } else if path.ends_with(".sql") {
         PathKind::Model

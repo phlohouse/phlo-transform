@@ -71,7 +71,7 @@ record $? "impact"
 
 step "edit + --since"
 python3 - <<'EOF'
-p = 'workflows/assay/transforms/intermediate/lead_screened.sql'
+p = 'domains/assay/transform/intermediate/lead_screened.sql'
 s = open(p).read()
 assert "concentration >= 0" not in s
 open(p, 'w').write(s.replace("where analyte = 'lead'", "where analyte = 'lead' and concentration >= 0"))

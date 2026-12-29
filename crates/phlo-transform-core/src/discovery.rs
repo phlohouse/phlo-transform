@@ -1,7 +1,7 @@
 //! The native Phlo filesystem frontend.
 //!
 //! Discovers `.sql` transforms across the conventional roots
-//! (`transforms/**` and `workflows/*/transforms/**`) plus any configured
+//! (`transforms/**` and `domains/*/transform/**`) plus any configured
 //! includes, derives stable logical identities, and lowers everything into a
 //! frontend-agnostic [`SemanticProject`].
 
@@ -25,7 +25,9 @@ use crate::model::{
 };
 use crate::semantic::{ColumnContract, ColumnTolerance, DataType, DiffPolicySpec, ModelContract};
 
-const DEFAULT_INCLUDES: &[&str] = &["transforms/**", "workflows/*/transforms/**"];
+const DEFAULT_INCLUDES: &[&str] = &["transforms/**", "domains/*/transform/**"];
+/// Tests of the whole workspace, and the checks of one domain.
+const TEST_INCLUDES: [&str; 2] = ["tests/**", "domains/*/checks/**"];
 const DEFAULT_EXCLUDES: &[&str] = &[
     "**/target/**",
     "**/.phlo/**",
@@ -153,7 +155,7 @@ pub fn load_project(workspace_root: &Path) -> Result<SemanticProject, Vec<Diagno
                 ),
             )
             .with_help(
-                "expected `transforms/**` or `workflows/*/transforms/**`, or a \
+                "expected `transforms/**` or `domains/*/transform/**`, or a \
                  `[transform.discovery] include` glob in phlo.toml — pass `-r` if this is \
                  not the workspace you meant",
             ),
@@ -167,7 +169,7 @@ pub fn load_project(workspace_root: &Path) -> Result<SemanticProject, Vec<Diagno
         tests,
         seeds,
         defaults,
-        cross_workflow: config.dependencies.cross_workflow,
+        cross_domain: config.dependencies.cross_domain,
         diagnostics,
     })
 }
@@ -536,7 +538,7 @@ fn load_tests(
     diagnostics: &mut Vec<Diagnostic>,
     walk_warnings: &mut BTreeSet<String>,
 ) -> Vec<SemanticTest> {
-    let include = match build_globset(&["tests/**".to_string()]) {
+    let include = match build_globset(&TEST_INCLUDES.map(String::from)) {
         Ok(globset) => globset,
         Err(diagnostic) => {
             diagnostics.push(diagnostic);
@@ -610,6 +612,9 @@ fn test_name(relative_path: &Path) -> Option<String> {
         .map(|component| component.as_os_str().to_string_lossy().to_string())
         .collect();
     if components.first().map(String::as_str) == Some("tests") {
+        components.remove(0);
+    } else if is_in_domain(&components, "checks") {
+        components.remove(2);
         components.remove(0);
     }
     if components.is_empty() {
@@ -733,6 +738,8 @@ struct DerivedIdentity {
     root_strategy: RootNamespaceStrategy,
     root_relative: Vec<String>,
     kind: RootKind,
+    /// The `<name>` of `domains/<name>/transform/`.
+    domain: Option<String>,
     root_config: TransformRootConfig,
 }
 
@@ -759,6 +766,9 @@ fn derive_identity(
         .iter()
         .position(|segment| segment == "transforms");
     let derived = match transforms_index {
+        _ if is_in_domain(&directories, "transform") => {
+            derive_from_domain(relative_path, &directories, &stem)?
+        }
         Some(0) => derive_from_global_root(relative_path, &directories, &stem, config)?,
         Some(index) => derive_from_named_root(relative_path, &directories, index, &stem)?,
         None => derive_from_configured_root(workspace_root, relative_path, &directories, &stem)?,
@@ -768,11 +778,18 @@ fn derive_identity(
     // supplies root/folder configuration for materialisation metadata.
     let root_config = read_root_config(workspace_root, &derived.namespace_dir)?;
     let mut namespace = derived.namespace;
+    let mut path = derived.path;
+    let mut root_strategy = derived.root_strategy;
     if let Some(override_namespace) = &root_config.namespace {
         namespace = validate_namespace(override_namespace, relative_path)?;
+        if derived.kind == RootKind::Domain {
+            // The whole domain shares the namespace, so its folders are part of the names.
+            path = derived.root_relative.clone();
+            root_strategy = RootNamespaceStrategy::Fixed(namespace.clone());
+        }
     }
 
-    let root_strategy = match &derived.root_strategy {
+    let root_strategy = match &root_strategy {
         // A fixed root's namespace is whatever applies to it after override.
         RootNamespaceStrategy::Fixed(_) => RootNamespaceStrategy::Fixed(namespace.clone()),
         RootNamespaceStrategy::FirstSegment => RootNamespaceStrategy::FirstSegment,
@@ -780,13 +797,19 @@ fn derive_identity(
 
     Ok(DerivedIdentity {
         namespace,
-        path: derived.path,
+        path,
         root_dir: derived.root_dir,
         root_strategy,
         root_relative: derived.root_relative,
         kind: derived.kind,
+        domain: derived.domain,
         root_config,
     })
+}
+
+/// Whether a path is in `domains/<name>/<part>/`.
+fn is_in_domain(directories: &[String], part: &str) -> bool {
+    matches!(directories, [domains, _, found, ..] if domains == "domains" && found == part)
 }
 
 struct RawDerived {
@@ -797,6 +820,37 @@ struct RawDerived {
     root_relative: Vec<String>,
     namespace_dir: PathBuf,
     kind: RootKind,
+    domain: Option<String>,
+}
+
+/// A file in `domains/<name>/transform/`. A folder in it supplies the namespace, as
+/// in `transforms/`, so `domains/shop/transform/gold/sales.sql` is `gold.sales`; a file
+/// directly inside takes the domain's name. Several domains can share a namespace.
+fn derive_from_domain(
+    relative_path: &Path,
+    directories: &[String],
+    stem: &str,
+) -> Result<RawDerived, Diagnostic> {
+    let domain = &directories[1];
+    let namespace = validate_namespace(directories.get(3).unwrap_or(domain), relative_path)?;
+    let root_dir: PathBuf = directories[..3].iter().collect();
+    let mut root_relative = directories[3..].to_vec();
+    root_relative.push(stem.to_string());
+    let path = if root_relative.len() > 1 {
+        root_relative[1..].to_vec()
+    } else {
+        root_relative.clone()
+    };
+    Ok(RawDerived {
+        namespace,
+        path,
+        root_dir: root_dir.clone(),
+        root_strategy: RootNamespaceStrategy::FirstSegment,
+        root_relative,
+        namespace_dir: root_dir,
+        kind: RootKind::Domain,
+        domain: Some(domain.clone()),
+    })
 }
 
 fn derive_from_global_root(
@@ -820,6 +874,7 @@ fn derive_from_global_root(
             root_relative,
             namespace_dir: root_dir.join(&directories[1]),
             kind: RootKind::GlobalTransforms,
+            domain: None,
         })
     } else {
         // Files directly inside `transforms/` use the configured default
@@ -838,6 +893,7 @@ fn derive_from_global_root(
             root_relative: vec![stem.to_string()],
             namespace_dir: root_dir,
             kind: RootKind::GlobalTransforms,
+            domain: None,
         })
     }
 }
@@ -850,11 +906,6 @@ fn derive_from_named_root(
 ) -> Result<RawDerived, Diagnostic> {
     let namespace = validate_namespace(&directories[transforms_index - 1], relative_path)?;
     let root_dir = PathBuf::from(directories[..=transforms_index].join("/"));
-    let kind = if root_dir.starts_with("workflows") {
-        RootKind::Workflow
-    } else {
-        RootKind::Custom
-    };
     let mut path = directories[transforms_index + 1..].to_vec();
     path.push(stem.to_string());
     Ok(RawDerived {
@@ -864,7 +915,8 @@ fn derive_from_named_root(
         root_strategy: RootNamespaceStrategy::Fixed(namespace),
         root_relative: path,
         namespace_dir: root_dir,
-        kind,
+        kind: RootKind::Custom,
+        domain: None,
     })
 }
 
@@ -901,6 +953,7 @@ fn derive_from_configured_root(
                 root_relative: path,
                 namespace_dir: candidate,
                 kind: RootKind::Custom,
+                domain: None,
             });
         }
     }
@@ -1001,8 +1054,7 @@ fn lower_model(
         sql,
         directives,
         config,
-        workflow: (file.identity.kind == RootKind::Workflow)
-            .then(|| file.identity.namespace.to_string()),
+        domain: file.identity.domain.clone(),
         contract: None,
         origin: ModelOrigin {
             frontend: FrontendKind::Native,
@@ -1129,19 +1181,37 @@ mod tests {
     }
 
     #[test]
-    fn workflow_root_uses_workflow_name() {
-        let identity = identity("workflows/assay/transforms/staging/raw.sql");
+    fn domain_root_uses_domain_name() {
+        let identity = identity("domains/assay/transform/raw.sql");
         assert_eq!(identity.namespace.to_string(), "assay");
-        assert_eq!(identity.path, vec!["staging", "raw"]);
-        assert_eq!(
-            identity.root_dir,
-            PathBuf::from("workflows/assay/transforms")
-        );
-        assert_eq!(identity.kind, RootKind::Workflow);
-        assert_eq!(
-            identity.root_strategy,
-            RootNamespaceStrategy::Fixed(Namespace::from("assay"))
-        );
+        assert_eq!(identity.path, vec!["raw"]);
+        assert_eq!(identity.domain.as_deref(), Some("assay"));
+        assert_eq!(identity.root_dir, PathBuf::from("domains/assay/transform"));
+        assert_eq!(identity.kind, RootKind::Domain);
+    }
+
+    #[test]
+    fn domain_folder_supplies_the_namespace_and_keeps_the_domain() {
+        for domain in ["shop", "finance"] {
+            let identity = identity(&format!("domains/{domain}/transform/gold/{domain}.sql"));
+            assert_eq!(identity.namespace.to_string(), "gold");
+            assert_eq!(identity.path, vec![domain]);
+            assert_eq!(identity.domain.as_deref(), Some(domain));
+        }
+    }
+
+    #[test]
+    fn test_names_say_the_domain() {
+        for (path, name) in [
+            ("tests/agree.sql", "agree"),
+            ("domains/shop/checks/agree.sql", "shop.agree"),
+            (
+                "tests/domains/shop/checks/agree.sql",
+                "domains.shop.checks.agree",
+            ),
+        ] {
+            assert_eq!(test_name(Path::new(path)).as_deref(), Some(name));
+        }
     }
 
     #[test]

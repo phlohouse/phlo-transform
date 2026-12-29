@@ -8,13 +8,13 @@ expression: "compiled(\"tests-suite\").graph_artifact()"
       "id": "model://assay/raw",
       "kind": "model",
       "name": "assay.raw",
-      "workflow": "assay"
+      "domain": "assay"
     },
     {
       "id": "model://assay/results",
       "kind": "model",
       "name": "assay.results",
-      "workflow": "assay"
+      "domain": "assay"
     },
     {
       "id": "source://external/raw_assay_results",

@@ -1081,7 +1081,7 @@ async fn bearer_token_gates_everything_but_status() {
 /// is healthy — the same shape the CLI resilience tests use.
 fn resilience_workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    let transforms = dir.path().join("workflows/main/transforms");
+    let transforms = dir.path().join("domains/main/transform");
     std::fs::create_dir_all(&transforms).unwrap();
     std::fs::write(transforms.join("ok.sql"), "select 1 as id\n").unwrap();
     std::fs::write(

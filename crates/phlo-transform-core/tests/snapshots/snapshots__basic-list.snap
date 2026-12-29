@@ -11,7 +11,7 @@ expression: "compiled(\"basic-multi-root\").list_report()"
       "materialization": "view",
       "target": "assay.raw",
       "version": "675e94e",
-      "path": "workflows/assay/transforms/raw.sql",
+      "path": "domains/assay/transform/raw.sql",
       "depends_on": [],
       "sources": [
         "external.raw_assay_results"
@@ -24,7 +24,7 @@ expression: "compiled(\"basic-multi-root\").list_report()"
       "materialization": "view",
       "target": "assay.results",
       "version": "d1c2c94",
-      "path": "workflows/assay/transforms/results.sql",
+      "path": "domains/assay/transform/results.sql",
       "depends_on": [
         "assay.raw"
       ],
@@ -37,7 +37,7 @@ expression: "compiled(\"basic-multi-root\").list_report()"
       "materialization": "view",
       "target": "reporting.monthly",
       "version": "0f91c75",
-      "path": "workflows/reporting/transforms/monthly.sql",
+      "path": "domains/reporting/transform/monthly.sql",
       "depends_on": [
         "assay.results"
       ],

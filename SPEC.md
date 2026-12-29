@@ -47,7 +47,7 @@ The same compiler representation powers:
 - incremental execution;
 - state comparison;
 - data diffing;
-- workflow integration;
+- domain integration;
 - AI/agent interfaces;
 - documentation;
 - auditability.
@@ -62,7 +62,7 @@ Phlo Transform must:
 
 - execute SQL transformation DAGs;
 - discover transforms across multiple folders;
-- support transforms local to workflows;
+- support transforms local to domains;
 - construct one workspace-wide dependency graph;
 - understand SQL structurally rather than primarily as text;
 - infer dependencies directly from SQL;
@@ -79,7 +79,7 @@ Phlo Transform must:
 - provide data and schema diffs;
 - expose model and column lineage;
 - expose machine-readable APIs for agents and UIs;
-- integrate transformation graphs into wider Phlo workflow graphs;
+- integrate transformation graphs into the wider Phlo graph;
 - be embeddable as a Rust library;
 - have predictable, deterministic behaviour;
 - produce reproducible execution artifacts.
@@ -146,7 +146,7 @@ The compiler should understand the project before running it. Where feasible, er
 
 ### 4.5 Workspace-first
 
-A repository is one transformation workspace. Transforms may live anywhere within defined transform roots. Workflows can own local transform trees without becoming isolated projects.
+A repository is one transformation workspace. Transforms may live anywhere within defined transform roots. Domains can own local transform trees without becoming isolated projects.
 
 ### 4.6 Explicit ambiguity
 
@@ -178,7 +178,7 @@ Every feature should first ask whether the compiler can infer the required infor
 
 ### Workspace
 
-A repository or logical project containing transform roots and optionally workflows.
+A repository or logical project containing transform roots and optionally domains.
 
 ### Transform root
 
@@ -186,8 +186,8 @@ A directory containing transformation models, for example:
 
 ```text
 transforms/shared/
-workflows/assay_ingest/transforms/
-workflows/manufacturing/transforms/
+domains/assay_ingest/transform/
+domains/manufacturing/transform/
 ```
 
 ### Namespace
@@ -236,7 +236,7 @@ Dependency graph between models and sources.
 
 ### Workspace graph
 
-Higher-level graph containing workflows, tasks, sources, transformations and outputs.
+Higher-level graph containing domains, tasks, sources, transformations and outputs.
 
 ---
 
@@ -254,24 +254,24 @@ transforms/
 │   └── reference/
 │       └── sites.sql
 │
-workflows/
+domains/
 ├── assay_ingest/
-│   ├── workflow.toml
+│   ├── domain.toml
 │   ├── tasks/
-│   └── transforms/
+│   └── transform/
 │       ├── staging/
 │       │   └── raw_results.sql
 │       └── marts/
 │           └── assay_results.sql
 │
 ├── manufacturing/
-│   ├── workflow.toml
-│   └── transforms/
+│   ├── domain.toml
+│   └── transform/
 │       ├── batches.sql
 │       └── deviations.sql
 │
 └── analytics/
-    └── transforms/
+    └── transform/
         └── monthly_summary.sql
 ```
 
@@ -283,7 +283,7 @@ Default transform-root conventions:
 
 ```text
 /transforms/**
-/workflows/*/transforms/**
+/domains/*/transform/**
 ```
 
 Additional paths may be configured:
@@ -291,7 +291,7 @@ Additional paths may be configured:
 ```toml
 [transform.discovery]
 include = [
-    "domains/*/transforms/**"
+    "domains/*/transform/**"
 ]
 
 exclude = [
@@ -315,10 +315,11 @@ materialized = "view"
 Where configuration is absent, the namespace is derived by convention. For example:
 
 ```text
-workflows/assay_ingest/transforms/
+domains/assay_ingest/transform/
 ```
 
-becomes namespace `assay_ingest`.
+gives its own files the namespace `assay_ingest`, and the files in a folder such as
+`staging/` the name of that folder.
 
 ---
 
@@ -329,19 +330,19 @@ Filesystem location and model identity must be related but distinct.
 Canonical internal URI:
 
 ```text
-model://assay_ingest/staging/raw_results
+model://staging/raw_results
 ```
 
 User-facing notation:
 
 ```text
-assay_ingest.staging.raw_results
+staging.raw_results
 ```
 
 Physical location:
 
 ```text
-workflows/assay_ingest/transforms/staging/raw_results.sql
+domains/assay_ingest/transform/staging/raw_results.sql
 ```
 
 ## 10. Stable model IDs
@@ -361,13 +362,13 @@ If no explicit ID is provided, the compiler derives one deterministically.
 Given:
 
 ```text
-workflows/assay_ingest/transforms/staging/raw_results.sql
+domains/assay_ingest/transform/staging/raw_results.sql
 ```
 
 The default identity may be:
 
 ```text
-assay_ingest.staging.raw_results
+staging.raw_results
 ```
 
 Given:
@@ -388,7 +389,7 @@ The preferred syntax is ordinary SQL:
 
 ```sql
 select *
-from assay_ingest.staging.raw_results
+from staging.raw_results
 ```
 
 Relations are resolved deterministically:
@@ -481,7 +482,7 @@ default_schema = "analytics"
 [transform.discovery]
 include = [
     "transforms/**",
-    "workflows/*/transforms/**"
+    "domains/*/transform/**"
 ]
 ```
 
@@ -653,7 +654,7 @@ Dynamic SQL may require deferred runtime validation. The compiler must represent
 
 ## 25. Dependency graph
 
-Each graph node may represent a model, source, test or workflow transform group. Model dependencies are derived primarily from SQL relations.
+Each graph node may represent a model, source, test or domain transform group. Model dependencies are derived primarily from SQL relations.
 
 ```text
 raw.results
@@ -1189,7 +1190,7 @@ phlo-transform diff assay.results --full
 
 ## 54. Diff policies
 
-A workflow may require:
+A domain may require:
 
 ```toml
 [model.assay_results.diff]
@@ -1297,30 +1298,30 @@ phlo-transform impact assay.results.result
 phlo-transform impact external.samples.volume
 ```
 
-Returns downstream columns, models, workflows, tests and registered published
+Returns downstream columns, models, domains, tests and registered published
 consumers. Source and seed columns are valid targets — the walk traverses the
 canonical graph, so a raw input column reports every downstream column and
 model it feeds.
 
 ---
 
-## 58. Workflow integration
+## 58. Domain integration
 
-Transforms may belong to a workflow by physical ownership:
+Transforms may belong to a domain by physical ownership:
 
 ```text
-workflows/
+domains/
 └── assay_ingest/
-    ├── workflow.toml
+    ├── domain.toml
     ├── tasks/
-    └── transforms/
+    └── transform/
 ```
 
-The workflow engine should not need to enumerate every transform model. A transform namespace may expand internally into its transformation DAG.
+The orchestrator should not need to enumerate every transform model. A transform namespace may expand internally into its transformation DAG.
 
 ## 59. Nested DAGs
 
-High-level workflow:
+Inside a domain:
 
 ```text
 extract
@@ -1358,18 +1359,18 @@ assay_results
 publish
 ```
 
-This creates one coherent workflow/data-lineage representation.
+This creates one lineage of the data and the domains.
 
-## 60. Cross-workflow dependencies
+## 60. Cross-domain dependencies
 
-A model may reference another workflow's model:
+A model may reference another domain's model:
 
 ```sql
 select *
 from manufacturing.batches
 ```
 
-inside `workflows/analytics/transforms/` creates:
+inside `domains/analytics/transform/` creates:
 
 ```text
 manufacturing.batches
@@ -1381,14 +1382,14 @@ This must not require publishing packages between separate transformation projec
 
 ## 61. Ownership boundaries
 
-Cross-workflow references may optionally trigger policy:
+Cross-domain references may optionally trigger policy:
 
 ```toml
 [dependencies]
-cross_workflow = "warn"
+cross_domain = "warn"
 ```
 
-A future visibility model may distinguish workflow-private, workspace-public and external-public models.
+A future visibility model may distinguish domain-private, workspace-public and external-public models.
 
 ---
 
@@ -1555,7 +1556,7 @@ These files are interfaces, not incidental logs.
 
 ## 73. Graph artifact
 
-`graph.json` includes nodes, edges, edge types, column edges, workflow relationships and external-source relationships.
+`graph.json` includes nodes, edges, edge types, column edges, domain relationships and external-source relationships.
 
 `lineage.json` holds the canonical lineage document — every model, dataset, column and test node with its edges and column-level metadata — and `openlineage.json` the same graph exported as an OpenLineage design-time document (a JSON array of spec-valid `JobEvent`s and `DatasetEvent`s) for tools such as OpenMetadata and DataHub.
 
@@ -1641,7 +1642,7 @@ Example:
 ```text
 Model: assay.results
 ID: model://assay/results
-Path: workflows/assay/transforms/results.sql
+Path: domains/assay/transform/results.sql
 
 Materialisation: incremental
 Key: experiment_id
@@ -1708,7 +1709,7 @@ body    := "tag:" value            model carries the tag
 
 A leading `+` adds every transitive dependency of the matched models; a
 trailing `+` adds every transitive dependent; `+model+` does both. Include
-terms union; `--tag`/`--workflow` intersect; `--exclude` terms subtract last
+terms union; `--tag`/`--domain` intersect; `--exclude` terms subtract last
 and are absolute (excluded models are never re-added by expansion or
 dependency closure). Selection is deterministic — topological order where
 the graph allows — and errors are explicit: empty, invalid, ambiguous and
@@ -1721,7 +1722,7 @@ CLI mapping:
 phlo-transform plan assay.results 'assay.*'   # positional terms
 --select tag:qc                               # same grammar via flag
 --exclude assay.legacy_raw                    # subtract (applied last)
---tag qc --workflow assay_ingest              # intersect filters
+--tag qc --domain assay_ingest              # intersect filters
 --changed                                     # shorthand for `changed`
 --since main                                  # `changed` resolves via Git
 --upstream / --downstream                     # expand the filtered base
@@ -1810,7 +1811,7 @@ Agents should be able to answer:
 - what will this PR change in production?
 - which models failed previously?
 - what is the inferred schema?
-- which workflows consume this dataset?
+- which domains use this table?
 - what are the current quality gates?
 
 without manually parsing source files.
@@ -1840,7 +1841,7 @@ Errors are `{"error": {"code", "message"}}` with stable `API0xx` codes. `daemon 
 
 ## 86. Daemon consumers
 
-Potential consumers include CLI, Phlo UI, editor extensions, workflow engine, AI agents, CI tooling and developer tools.
+Potential consumers include CLI, Phlo UI, editor extensions, orchestrator, AI agents, CI tooling and developer tools.
 
 Communication may use local HTTP, Unix sockets, JSON-RPC or gRPC. Initial implementation should favour the simplest stable interface.
 
@@ -1887,7 +1888,7 @@ Errors must be typed, deterministic, location-aware, actionable and machine-read
 ```text
 error[T012]: unknown column `reslt`
 
- --> workflows/assay/transforms/results.sql:14:9
+ --> domains/assay/transform/results.sql:14:9
 
 14 |     reslt
          ^^^^^
@@ -2128,7 +2129,7 @@ enum DependencyKind {
     Model,
     Source,
     Column,
-    Workflow,
+    Domain,
     Test,
 }
 ```
@@ -2259,7 +2260,7 @@ let plan = compilation.plan(target).await?;
 let result = plan.apply().await?;
 ```
 
-The Phlo workflow engine should use this API directly rather than shelling out where practical.
+The Phlo orchestrator should use this API directly rather than shelling out where practical.
 
 ## 116. Extension philosophy
 
@@ -2290,7 +2291,7 @@ The high-level phases are:
 4. incremental models;
 5. Nessie and WAP;
 6. data diff;
-7. workflow integration;
+7. domain integration;
 8. daemon and agent APIs.
 
 ---
@@ -2300,14 +2301,14 @@ The high-level phases are:
 The first genuinely usable release must support:
 
 ```text
-workflows/
+domains/
 ├── assay/
-│   └── transforms/
+│   └── transform/
 │       ├── raw.sql
 │       └── results.sql
 │
 └── reporting/
-    └── transforms/
+    └── transform/
         └── monthly.sql
 ```
 
@@ -2392,14 +2393,14 @@ should atomically publish approved state where supported.
 | state as optimisation | state as core execution primitive |
 | environment abstraction | Nessie references where available |
 | manual WAP patterns | native WAP |
-| separate data/workflow lineage | unified graph |
+| separate data and domain lineage | unified graph |
 | textual SQL understanding | typed semantic model |
 
 ## 121. Key differentiators
 
 Phlo Transform succeeds by being better specifically at:
 
-- **workspace-native transformations** — `workflows/X/transforms` works naturally;
+- **workspace-native transformations** — `domains/X/transform` works naturally;
 - **SQL-native dependencies** — no `ref()` required in ordinary cases;
 - **minimal configuration** — infer anything that can be inferred safely;
 - **typed compiler** — understand models and columns structurally;
@@ -2409,7 +2410,7 @@ Phlo Transform succeeds by being better specifically at:
 - **Nessie-native environments** — versioned data and transformation state align;
 - **WAP** — safe publication is the normal production execution model;
 - **native data diff** — understand actual output changes, not only SQL changes;
-- **unified workflow and data lineage** — transformations belong naturally to wider workflow execution;
+- **unified domain and data lineage** — transformations belong naturally to wider lakehouse execution;
 - **agent-native interfaces** — AI systems query structured compiler state instead of reverse-engineering source trees.
 
 ---
@@ -2442,7 +2443,7 @@ Phlo Transform succeeds by being better specifically at:
            Promote
 ```
 
-The compiler is the core product. Execution, lineage, testing, planning, state, agents and workflow integration all derive from the same semantic representation.
+The compiler is the core product. Execution, lineage, testing, planning, state, agents and domain integration all derive from the same semantic representation.
 
 ## 123. Final design rule
 

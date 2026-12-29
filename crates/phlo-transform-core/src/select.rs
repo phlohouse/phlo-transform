@@ -11,6 +11,7 @@
 //! term    := "+"? body "+"?
 //! body    := "tag:" value            model carries the tag
 //!         |  "namespace:" value      model's namespace (first name segment)
+//!         |  "domain:" value         model is in this domain
 //!         |  "source:" value         model reads a matching source
 //!         |  "changed"               desired version differs from state
 //!         |  "all" | "*"             every model
@@ -23,7 +24,7 @@
 //! (`+assay.results+`).
 //!
 //! Include terms union; `--exclude` terms subtract (applied last, with their
-//! own `+` expansion); `--tag`/`--workflow` intersect the included set.
+//! own `+` expansion); `--tag`/`--domain` intersect the included set.
 //! Selection is deterministic: members are returned in topological order.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,6 +44,8 @@ pub enum SelectorKind {
     Tag(String),
     /// The model's namespace (first segment of its logical name).
     Namespace(String),
+    /// The domain the model is in (`domains/<name>/transform/`).
+    Domain(String),
     /// The model reads a source matching the value: exact logical name,
     /// a `value.` prefix, or any single part.
     Source(String),
@@ -71,7 +74,7 @@ impl fmt::Display for SelectorTerm {
 }
 
 /// The selector sets a command resolves. Built once per invocation from
-/// positional selectors, `--select`, `--exclude`, `--tag`, `--workflow`,
+/// positional selectors, `--select`, `--exclude`, `--tag`, `--domain`,
 /// `--changed`, `--upstream` and `--downstream`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SelectorSet {
@@ -80,7 +83,7 @@ pub struct SelectorSet {
     /// Terms subtracted from the resolved selection (applied last).
     pub exclude: Vec<SelectorTerm>,
     /// Terms intersected with the included base before expansion flags.
-    /// Used by the orthogonal `--tag`/`--workflow` filters.
+    /// Used by the orthogonal `--tag`/`--domain` filters.
     pub filter: Vec<SelectorTerm>,
     /// Expand the filtered include-set through every transitive dependency.
     pub expand_upstream: bool,
@@ -191,12 +194,13 @@ pub fn parse_selector(text: &str) -> Result<SelectorTerm, SelectorError> {
             match kind {
                 "tag" => SelectorKind::Tag(value.to_string()),
                 "namespace" => SelectorKind::Namespace(value.to_string()),
+                "domain" => SelectorKind::Domain(value.to_string()),
                 "source" => SelectorKind::Source(value.to_string()),
                 other => {
                     return Err(SelectorError::Invalid {
                         term: original,
                         message: format!(
-                            "unknown selector kind `{other}:` (expected tag:, namespace:, source: or changed)"
+                            "unknown selector kind `{other}:` (expected tag:, namespace:, domain:, source: or changed)"
                         ),
                     });
                 }
@@ -378,7 +382,7 @@ pub fn resolve_selection(
         expand_term(compilation, term, &base, &mut expanded_by);
     }
 
-    // Intersection filters (--tag / --workflow) narrow the included set.
+    // Intersection filters (--tag / --domain) narrow the included set.
     // An absent include list means "all models", so filters alone suffice.
     if !set.filter.is_empty() {
         let mut keep: Option<BTreeSet<ModelId>> = None;
@@ -516,6 +520,12 @@ fn base_match(
             .models
             .iter()
             .filter(|model| model.id.namespace().as_str() == namespace)
+            .map(|model| model.id.clone())
+            .collect(),
+        SelectorKind::Domain(domain) => compilation
+            .models
+            .iter()
+            .filter(|model| model.domain.as_ref() == Some(domain))
             .map(|model| model.id.clone())
             .collect(),
         SelectorKind::Source(value) => compilation

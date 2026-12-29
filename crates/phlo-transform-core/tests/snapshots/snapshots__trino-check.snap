@@ -1,6 +1,5 @@
 ---
 source: crates/phlo-transform-core/tests/snapshots.rs
-assertion_line: 67
 expression: "compiled(\"trino-syntax\").check_report()"
 ---
 {
@@ -8,10 +7,9 @@ expression: "compiled(\"trino-syntax\").check_report()"
   "workspace_root": "../../fixtures/trino-syntax",
   "roots": [
     {
-      "path": "workflows/trino/transforms",
-      "namespace": "trino",
-      "strategy": "fixed",
-      "kind": "workflow"
+      "path": "domains/trino/transform",
+      "strategy": "first_segment",
+      "kind": "domain"
     }
   ],
   "model_count": 3,

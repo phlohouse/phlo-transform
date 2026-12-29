@@ -420,7 +420,7 @@ all | *              everything
 
 `+name` adds transitive dependencies, `name+` adds transitive dependents,
 `+name+` does both. Include terms (positional and `--select`) union;
-`--tag`/`--workflow` intersect; `--exclude` subtracts last and is absolute.
+`--tag`/`--domain` intersect; `--exclude` subtracts last and is absolute.
 `--changed` is shorthand for the `changed` term. Its change set has two
 providers:
 

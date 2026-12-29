@@ -56,19 +56,26 @@ A future dbt importer only needs to lower its resources into
 ## Discovery and namespace derivation
 
 Default discovery globs are `transforms/**` and
-`workflows/*/transforms/**`, plus any includes from `phlo.toml`. Default
+`domains/*/transform/**`, plus any includes from `phlo.toml`. Default
 excludes cover `target`, `.phlo`, `.git` and `node_modules`.
 
 Namespaces are derived from the path, never guessed:
 
 | Path | Namespace | Logical path |
 |---|---|---|
-| `workflows/<name>/transforms/<rest>.sql` | `<name>` | `<rest>` |
+| `domains/<name>/transform/<file>.sql` | `<name>` | `<file>` |
+| `domains/<name>/transform/<ns>/<rest>.sql` | `<ns>` | `<rest>` |
 | `transforms/<ns>/<rest>.sql` | `<ns>` | `<rest>` |
 | `transforms/<file>.sql` | `phlo.toml` `default_namespace` or `default` | `<file>` |
 | configured `domains/<ns>/transforms/<rest>.sql` | `<ns>` | `<rest>` |
 
-A `transform.toml` at the namespace directory may override the namespace. A
+A folder inside `transform/` supplies the namespace, as it does in `transforms/`, so
+several domains can put models in one namespace such as `gold`. The model keeps its
+domain either way.
+
+A `transform.toml` at the namespace directory may override the namespace. In
+`domains/<name>/transform/` it does so for the whole domain, and the folders below it
+become part of the logical path. A
 configured root without a `transforms` segment falls back to the nearest
 ancestor containing a `transform.toml`.
 
@@ -183,7 +190,7 @@ exits non-zero when any error-severity diagnostic exists.
   ordering and cycle paths.
 - Integration tests (`crates/phlo-transform-core/tests/compilation.rs`) over
   fixture workspaces covering multi-root discovery, global-only roots,
-  configured roots and excludes, cross-workflow references, pinned identity,
+  configured roots and excludes, cross-domain references, pinned identity,
   CTE shadowing, aliases, nested queries, ambiguity, self-reference, two- and
   three-node cycles, invalid SQL, malformed directives, unknown directives,
   duplicate ids and duplicate namespaces.

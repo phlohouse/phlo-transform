@@ -21,7 +21,7 @@ pub struct TransformRootId(pub u32);
 /// How a transform root derives namespaces for the files it contains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RootNamespaceStrategy {
-    /// Every file shares a fixed namespace, e.g. `workflows/assay/transforms`.
+    /// Every file shares a fixed namespace, e.g. `domains/assay/transform`.
     Fixed(Namespace),
     /// The first directory below the root supplies the namespace, e.g.
     /// `transforms/<namespace>/...`.
@@ -42,8 +42,8 @@ impl RootNamespaceStrategy {
 pub enum RootKind {
     /// The top-level `transforms/` directory.
     GlobalTransforms,
-    /// A `workflows/<name>/transforms/` directory.
-    Workflow,
+    /// A `domains/<name>/transform/` directory.
+    Domain,
     /// A configured additional root.
     Custom,
 }
@@ -52,7 +52,7 @@ impl RootKind {
     pub fn label(self) -> &'static str {
         match self {
             RootKind::GlobalTransforms => "global",
-            RootKind::Workflow => "workflow",
+            RootKind::Domain => "domain",
             RootKind::Custom => "custom",
         }
     }
@@ -233,9 +233,9 @@ pub struct SemanticModel {
     pub sql: String,
     pub directives: Directives,
     pub config: ModelConfig,
-    /// Owning workflow, when the model lives in a `workflows/<name>/transforms`
+    /// Owning domain, when the model lives in a `domains/<name>/transform`
     /// root.
-    pub workflow: Option<String>,
+    pub domain: Option<String>,
     /// Explicit contract, when declared in `phlo.toml`.
     pub contract: Option<ModelContract>,
     pub origin: ModelOrigin,
@@ -257,7 +257,7 @@ impl SemanticModel {
             sql: sql.into(),
             directives: Directives::default(),
             config: ModelConfig::default(),
-            workflow: None,
+            domain: None,
             contract: None,
             origin: ModelOrigin::in_memory(),
         }
@@ -331,8 +331,8 @@ pub struct SemanticProject {
     /// CSV seeds discovered under `seeds/**`.
     pub seeds: Vec<SemanticSeed>,
     pub defaults: WorkspaceDefaults,
-    /// Policy for cross-workflow model dependencies.
-    pub cross_workflow: crate::config::CrossWorkflowPolicy,
+    /// Policy for cross-domain model dependencies.
+    pub cross_domain: crate::config::CrossDomainPolicy,
     /// Diagnostics raised while loading (for example malformed metadata).
     /// The compiler carries these through to its own output.
     pub diagnostics: Vec<Diagnostic>,
@@ -348,7 +348,7 @@ impl SemanticProject {
             tests: Vec::new(),
             seeds: Vec::new(),
             defaults: WorkspaceDefaults::default(),
-            cross_workflow: crate::config::CrossWorkflowPolicy::default(),
+            cross_domain: crate::config::CrossDomainPolicy::default(),
             diagnostics: Vec::new(),
         }
     }

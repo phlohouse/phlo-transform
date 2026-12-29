@@ -13,7 +13,7 @@ use sqlparser::ast::{Query, Statement};
 
 use crate::analyze::Analyzer;
 use crate::compiled::{Compilation, CompiledModel, CompiledSeed, CompiledTest};
-use crate::config::CrossWorkflowPolicy;
+use crate::config::CrossDomainPolicy;
 use crate::diagnostics::{codes, Diagnostic, Severity};
 use crate::graph::Dependency;
 use crate::identity::ModelId;
@@ -139,9 +139,9 @@ pub fn compile_with_options(
 
     // Resolve dependencies for every model first: ephemeral expansion needs
     // each model's graph edges regardless of iteration order.
-    let workflows: BTreeMap<ModelId, Option<String>> = unique
+    let domains: BTreeMap<ModelId, Option<String>> = unique
         .iter()
-        .map(|entry| (entry.model.id.clone(), entry.model.workflow.clone()))
+        .map(|entry| (entry.model.id.clone(), entry.model.domain.clone()))
         .collect();
     let lowered_by_id: std::collections::HashMap<&ModelId, &LoweredModel> = unique
         .iter()
@@ -170,28 +170,25 @@ pub fn compile_with_options(
         dependencies.sort();
         dependencies.dedup();
 
-        // Cross-workflow dependency policy.
-        if let Some(current_workflow) = &entry.model.workflow {
+        // Cross-domain dependency policy.
+        if let Some(current_domain) = &entry.model.domain {
             for dependency in &dependencies {
                 if let Dependency::Model(dependency_id) = dependency {
-                    if let Some(Some(dependency_workflow)) = workflows.get(dependency_id) {
-                        if dependency_workflow != current_workflow {
+                    if let Some(Some(dependency_domain)) = domains.get(dependency_id) {
+                        if dependency_domain != current_domain {
                             let message = format!(
-                                "model `{}` in workflow `{current_workflow}` depends on `{}` in workflow `{dependency_workflow}`",
+                                "model `{}` in domain `{current_domain}` depends on `{}` in domain `{dependency_domain}`",
                                 entry.model.id.logical_name(),
                                 dependency_id.logical_name()
                             );
-                            match project.cross_workflow {
-                                CrossWorkflowPolicy::Allow => {}
-                                CrossWorkflowPolicy::Warn => diagnostics.push(
-                                    Diagnostic::warning(
-                                        codes::DEPENDENCIES_CROSS_WORKFLOW,
-                                        message,
-                                    )
-                                    .with_path(entry.path.clone().unwrap_or_default()),
+                            match project.cross_domain {
+                                CrossDomainPolicy::Allow => {}
+                                CrossDomainPolicy::Warn => diagnostics.push(
+                                    Diagnostic::warning(codes::DEPENDENCIES_CROSS_DOMAIN, message)
+                                        .with_path(entry.path.clone().unwrap_or_default()),
                                 ),
-                                CrossWorkflowPolicy::Error => diagnostics.push(
-                                    Diagnostic::error(codes::DEPENDENCIES_CROSS_WORKFLOW, message)
+                                CrossDomainPolicy::Error => diagnostics.push(
+                                    Diagnostic::error(codes::DEPENDENCIES_CROSS_DOMAIN, message)
                                         .of_models([&entry.model.id])
                                         .with_path(entry.path.clone().unwrap_or_default()),
                                 ),
@@ -250,7 +247,7 @@ pub fn compile_with_options(
             path: entry.model.path.clone(),
             origin: entry.model.origin.clone(),
             sql: entry.model.sql.clone(),
-            workflow: entry.model.workflow.clone(),
+            domain: entry.model.domain.clone(),
             config: entry.model.config.clone(),
             target: targets[&entry.model.id].clone(),
             compiled_sql,

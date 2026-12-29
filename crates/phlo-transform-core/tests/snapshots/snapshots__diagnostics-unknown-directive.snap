@@ -10,6 +10,6 @@ expression: compilation.diagnostics
     "models": [
       "assay.raw"
     ],
-    "path": "workflows/assay/transforms/raw.sql:1"
+    "path": "domains/assay/transform/raw.sql:1"
   }
 ]

@@ -24,11 +24,11 @@ import sys
 from pathlib import Path
 
 ROOTS = {
-    "ingest": "workflows/ingest/transforms",
-    "assay": "workflows/assay/transforms",
-    "reporting": "workflows/reporting/transforms",
+    "ingest": "domains/ingest/transform",
+    "assay": "domains/assay/transform",
+    "reporting": "domains/reporting/transform",
     "finance": "domains/finance/transforms",
-    "failure_lab": "workflows/failure_lab/transforms",
+    "failure_lab": "domains/failure_lab/transform",
 }
 
 PHLO_TOML = """\
@@ -40,14 +40,14 @@ default_namespace = "main"
 
 [transform.discovery]
 include = [
-    "workflows/*/transforms/**",
+    "domains/*/transform/**",
     "domains/*/transforms/**",
 ]
 
 [seeds]
 schema = "external"
 
-# Contracts on the two marts every workflow converges on: the schema the
+# Contracts on the two marts every domain converges on: the schema the
 # pipeline promises downstream readers.
 [model."assay.marts.daily_analyte_summary".contract]
 enforced = true
@@ -549,14 +549,14 @@ def write_folder_configs(out: Path) -> None:
     # `[folder.<name>]` sections — marts materialise as tables, staging and
     # qc stay views.
     configs = {
-        "workflows/assay/transforms": (
+        "domains/assay/transform": (
             'materialized = "view"\n\n'
             '[folder.marts]\nmaterialized = "table"\ntags = ["mart"]\n\n'
             '[folder.staging]\nmaterialized = "view"\ntags = ["staging"]\n\n'
             '[folder.qc]\nmaterialized = "view"\ntags = ["qc"]\n'
         ),
-        "workflows/failure_lab/transforms": 'materialized = "table"\ntags = ["lab"]\n',
-        "workflows/ingest/transforms": 'materialized = "view"\ntags = ["ingest"]\n',
+        "domains/failure_lab/transform": 'materialized = "table"\ntags = ["lab"]\n',
+        "domains/ingest/transform": 'materialized = "view"\ntags = ["ingest"]\n',
         "domains/finance/transforms": (
             'materialized = "view"\n\n'
             '[folder.marts]\nmaterialized = "table"\ntags = ["mart"]\n\n'

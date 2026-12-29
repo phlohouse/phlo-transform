@@ -24,9 +24,9 @@
               "type": "string",
               "description": "How the model is materialized: view|table|incremental|ephemeral."
             },
-            "workflow": {
+            "domain": {
               "type": "string",
-              "description": "The owning workflow root, when the model belongs to one."
+              "description": "The owning domain root, when the model belongs to one."
             },
             "version": {
               "type": "string",

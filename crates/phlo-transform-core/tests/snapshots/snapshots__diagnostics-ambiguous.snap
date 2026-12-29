@@ -10,7 +10,7 @@ expression: compilation.diagnostics
     "models": [
       "reporting.monthly"
     ],
-    "path": "workflows/reporting/transforms/monthly.sql",
+    "path": "domains/reporting/transform/monthly.sql",
     "labels": [
       "assay.results",
       "manufacturing.results"

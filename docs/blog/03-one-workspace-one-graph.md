@@ -39,8 +39,8 @@ Repositories are often organised for people rather than compilers:
 
 ```text
 transforms/
-workflows/assay/transforms/
-workflows/reporting/transforms/
+domains/assay/transform/
+domains/reporting/transform/
 ```
 
 Those folders can represent ownership, domains or application boundaries. They do not need to become separate transformation universes.
@@ -50,9 +50,9 @@ Phlo Transform discovers multiple transform roots and compiles them into one log
 For example:
 
 ```text
-workflows/assay/transforms/raw.sql
-workflows/assay/transforms/results.sql
-workflows/reporting/transforms/monthly.sql
+domains/assay/transform/raw.sql
+domains/assay/transform/results.sql
+domains/reporting/transform/monthly.sql
 ```
 
 can become:
@@ -288,7 +288,7 @@ That distinction matters later for retries and promotion evidence.
 
 A single graph is not the same as having no boundaries.
 
-Ownership and policy can still restrict which namespaces or workflows may consume others. The important architectural choice is that those rules operate *on one known graph* rather than hiding edges behind separate build systems.
+Ownership and policy can still restrict which namespaces or domains may consume others. The important architectural choice is that those rules operate *on one known graph* rather than hiding edges behind separate build systems.
 
 This gives us a clean mental model:
 

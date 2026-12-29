@@ -55,10 +55,10 @@ pub struct SeedConfig {
     pub schema: Option<String>,
 }
 
-/// Cross-workflow dependency policy.
+/// Cross-domain dependency policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum CrossWorkflowPolicy {
+pub enum CrossDomainPolicy {
     #[default]
     Allow,
     Warn,
@@ -68,7 +68,7 @@ pub enum CrossWorkflowPolicy {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DependenciesConfig {
-    pub cross_workflow: CrossWorkflowPolicy,
+    pub cross_domain: CrossDomainPolicy,
 }
 
 /// A `[model.<name>]` section.

@@ -82,8 +82,8 @@ fn topological_order_follows_discovered_edges() {
 }
 
 #[test]
-fn global_and_workflow_roots_share_one_graph() {
-    let compilation = compile_fixture("global-and-workflow");
+fn global_and_domain_roots_share_one_graph() {
+    let compilation = compile_fixture("global-and-domain");
     assert!(compilation.is_ok(), "{:?}", compilation.diagnostics);
     assert_eq!(
         model_names(&compilation),
@@ -110,8 +110,8 @@ fn global_transforms_root_derives_first_segment_namespace() {
 }
 
 #[test]
-fn cross_workflow_references_are_ordinary_edges() {
-    let compilation = compile_fixture("cross-workflow");
+fn cross_domain_references_are_ordinary_edges() {
+    let compilation = compile_fixture("cross-domain");
     assert!(compilation.is_ok(), "{:?}", compilation.diagnostics);
     assert_eq!(
         dependency_names(&compilation, "analytics.monthly"),
@@ -571,18 +571,18 @@ fn discovery_attaches_declared_renames() {
 }
 
 #[test]
-fn models_expose_workflow_ownership() {
-    let compilation = compile_fixture("cross-workflow");
+fn models_expose_domain_ownership() {
+    let compilation = compile_fixture("cross-domain");
     assert!(compilation.is_ok(), "{:?}", compilation.diagnostics);
     let batches = compilation
         .model(&ModelId::parse("manufacturing.batches").unwrap())
         .unwrap();
-    assert_eq!(batches.workflow.as_deref(), Some("manufacturing"));
+    assert_eq!(batches.domain.as_deref(), Some("manufacturing"));
 }
 
 #[test]
-fn cross_workflow_policy_can_error() {
-    let compilation = compile_fixture("cross-workflow-policy");
+fn cross_domain_policy_can_error() {
+    let compilation = compile_fixture("cross-domain-policy");
     assert!(!compilation.is_ok());
     assert!(codes(&compilation).contains(&"DEPENDENCIES001".to_string()));
     assert!(compilation

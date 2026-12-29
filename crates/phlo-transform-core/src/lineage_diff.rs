@@ -492,11 +492,11 @@ fn meta_changes(base: &NodeMeta, candidate: &NodeMeta) -> Vec<String> {
             opt(&candidate.materialization)
         ));
     }
-    if base.workflow != candidate.workflow {
+    if base.domain != candidate.domain {
         changes.push(format!(
-            "workflow: {} -> {}",
-            opt(&base.workflow),
-            opt(&candidate.workflow)
+            "domain: {} -> {}",
+            opt(&base.domain),
+            opt(&candidate.domain)
         ));
     }
     changes
