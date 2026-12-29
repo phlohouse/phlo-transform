@@ -9,6 +9,7 @@ expression: stdout(&output)
     "depends_on": [
       "assay.results"
     ],
+    "domain": "reporting",
     "id": "model://reporting/monthly",
     "materialization": "view",
     "name": "reporting.monthly",
@@ -19,8 +20,7 @@ expression: stdout(&output)
     "target": "reporting.monthly",
     "tests": [],
     "used_by": [],
-    "version": "0f91c75",
-    "domain": "reporting"
+    "version": "0f91c75"
   },
   "state": {
     "current": null,

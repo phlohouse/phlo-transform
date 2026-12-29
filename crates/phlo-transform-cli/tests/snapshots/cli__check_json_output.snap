@@ -9,14 +9,12 @@ expression: stdout(&output)
   "roots": [
     {
       "path": "domains/assay/transform",
-      "namespace": "assay",
-      "strategy": "fixed",
+      "strategy": "first_segment",
       "kind": "domain"
     },
     {
       "path": "domains/reporting/transform",
-      "namespace": "reporting",
-      "strategy": "fixed",
+      "strategy": "first_segment",
       "kind": "domain"
     }
   ],
