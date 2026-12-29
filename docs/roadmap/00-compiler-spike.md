@@ -57,21 +57,21 @@ Parse each model into an AST. Preserve useful source spans for diagnostics.
 
 ### Frontend-agnostic semantic boundary
 
-Native Phlo file discovery/parsing must feed a semantic model that is not intrinsically tied to the filesystem frontend.
+Native phlo file discovery/parsing must feed a semantic model that is not intrinsically tied to the filesystem frontend.
 
-The immediate implementation remains native-Phlo-only, but the boundary should allow a later importer such as [`dbt-migration.md`](dbt-migration.md) to produce the same semantic inputs without teaching the compiler core about dbt.
+The immediate implementation remains native-phlo-only, but the boundary should allow a later importer such as [`dbt-migration.md`](dbt-migration.md) to produce the same semantic inputs without teaching the compiler core about dbt.
 
 Conceptually:
 
 ```text
-native Phlo files ── native frontend ──┐
+native phlo files ── native frontend ──┐
                                       │
 future dbt project ─── dbt frontend ──┼──> semantic project/model representation ──> resolver/DAG/compiler
                                       │
 future importer ───── other frontend ─┘
 ```
 
-Do **not** build a generalized plugin system or dbt importer in Phase 0. The requirement is only to avoid making core types depend on assumptions such as "every model originated as a native `.sql` file discovered from a Phlo transform root" where that assumption is not semantically necessary.
+Do **not** build a generalized plugin system or dbt importer in Phase 0. The requirement is only to avoid making core types depend on assumptions such as "every model originated as a native `.sql` file discovered from a phlo transform root" where that assumption is not semantically necessary.
 
 Core semantic types must not contain dbt-specific fields or Jinja-specific concepts.
 

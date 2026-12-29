@@ -4,7 +4,7 @@
 
 Turn the compiler from a command-invoked process into a reusable long-running semantic service for CLI, editors, UI, CI and AI agents.
 
-At the end of this phase, Phlo Transform should maintain an incrementally updated in-memory workspace model and expose fast, structured queries such as model inspection, lineage, impact, plan explanation and change analysis without reparsing the entire repository for every request.
+At the end of this phase, phlo-transform should maintain an incrementally updated in-memory workspace model and expose fast, structured queries such as model inspection, lineage, impact, plan explanation and change analysis without reparsing the entire repository for every request.
 
 ## Design principles
 
@@ -277,13 +277,13 @@ A complete LSP implementation can be a subphase after the daemon/API is stable.
 
 ## SQL language-server boundary
 
-Do not build a general SQL IDE from scratch if existing LSP components can be reused. Phlo-specific value is workspace semantic resolution, lineage and state.
+Do not build a general SQL IDE from scratch if existing LSP components can be reused. phlo-specific value is workspace semantic resolution, lineage and state.
 
 Expose these through a thin LSP bridge if appropriate.
 
 ## UI integration
 
-Phlo UI may query the daemon/service for:
+phlo UI may query the daemon/service for:
 
 - workspace graph;
 - model details;
@@ -295,9 +295,9 @@ Phlo UI may query the daemon/service for:
 
 The daemon returns semantic data only; UI layout/rendering belongs elsewhere.
 
-## Catalog refresh
+## Catalogue refresh
 
-Catalog metadata can become stale independently of files.
+Catalogue metadata can become stale independently of files.
 
 Support explicit/incremental refresh:
 

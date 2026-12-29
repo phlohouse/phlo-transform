@@ -1,4 +1,4 @@
-//! Local semantic service and machine-facing API for Phlo Transform.
+//! Local semantic service and machine-facing API for phlo-transform.
 //!
 //! The daemon wraps the same compiler and engine libraries as the CLI. It
 //! holds an immutable compiled snapshot behind an `RwLock` so concurrent

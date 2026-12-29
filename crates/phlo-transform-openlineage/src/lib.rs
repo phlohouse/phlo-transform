@@ -1,4 +1,4 @@
-//! OpenLineage export for the Phlo lineage graph.
+//! OpenLineage export for the phlo lineage graph.
 //!
 //! This crate is a one-way boundary: it reads the canonical
 //! [`LineageGraph`] and emits OpenLineage-compatible structures. OpenLineage
@@ -8,10 +8,10 @@
 //!   Compilation ──▶ LineageGraph ──▶ OpenLineageExporter ──▶ OpenMetadata / DataHub / …
 //! ```
 //!
-//! Phlo exports *design-time* lineage: what the workspace declares, not a
+//! phlo exports *design-time* lineage: what the workspace declares, not a
 //! run that happened. The document contains spec-valid `JobEvent`s (one per
 //! transform model, with input and output datasets and column lineage) and
-//! `DatasetEvent`s (one per dataset, carrying schema and Phlo identity).
+//! `DatasetEvent`s (one per dataset, carrying schema and phlo identity).
 //! No `run` is fabricated — the spec's `JobEvent` explicitly forbids one.
 //!
 //! Each event carries the required `eventTime`, `producer` and `schemaURL`
@@ -73,7 +73,7 @@ pub mod facet_schema_url {
         "https://openlineage.io/spec/facets/1-2-0/ColumnLineageDatasetFacet.json#/$defs/ColumnLineageDatasetFacet";
     pub const JOB_TYPE: &str =
         "https://openlineage.io/spec/facets/2-0-3/JobTypeJobFacet.json#/$defs/JobTypeJobFacet";
-    /// Custom Phlo facets — immutable, versioned-by-path schemas published
+    /// Custom phlo facets — immutable, versioned-by-path schemas published
     /// in this repository under `schemas/facets/`. The ref is the
     /// `schemas-facets-1.0.0` tag, not a branch, so the URL is immutable.
     /// Bump the tag when the schema versions under `schemas/facets/` change.
@@ -166,7 +166,7 @@ pub struct JobTypeFacet {
     pub job_type: String,
 }
 
-/// Phlo-specific job metadata with no standard OpenLineage equivalent.
+/// phlo-specific job metadata with no standard OpenLineage equivalent.
 /// The schema lives at `schemas/facets/1-0-0/PhloJobFacet.json`.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -337,7 +337,7 @@ pub struct TransformationRecord {
     pub masking: bool,
 }
 
-/// Phlo-specific dataset metadata. The schema lives at
+/// phlo-specific dataset metadata. The schema lives at
 /// `schemas/facets/1-0-0/PhloDatasetFacet.json`.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -346,7 +346,7 @@ pub struct PhloDatasetFacet {
     pub producer: String,
     #[serde(rename = "_schemaURL")]
     pub schema_url: String,
-    /// `dataset://` URI — the canonical Phlo identity.
+    /// `dataset://` URI — the canonical phlo identity.
     pub uri: String,
     /// `model`, `source`, `seed` or `external`.
     pub kind: String,

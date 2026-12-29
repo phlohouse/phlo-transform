@@ -247,7 +247,7 @@ async fn incremental_key_merges_on_trino_iceberg() {
     assert_eq!(report.partitions_added.len(), 1);
     assert_eq!(report.partitions_removed.len(), 1);
 
-    // One-partition runs and full refresh, as Phlo's daily assets use them.
+    // One-partition runs and full refresh, as phlo's daily assets use them.
     adapter
         .execute(
             "CREATE TABLE phlo.default.daily_source AS \

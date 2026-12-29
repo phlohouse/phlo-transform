@@ -36,7 +36,7 @@ The native filesystem frontend and the compiler are separated by a small,
 frontend-agnostic semantic representation:
 
 ```text
-native Phlo files ── discovery (native frontend) ──┐
+native phlo files ── discovery (native frontend) ──┐
                                                    ├──> SemanticProject ──> compile() ──> Compilation
 future importer ──── lowering (future frontend) ───┘
 ```

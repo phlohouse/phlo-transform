@@ -1,6 +1,6 @@
 //! Registered non-transform consumers.
 //!
-//! The wider Phlo host can register published datasets, API outputs and other
+//! The wider phlo host can register published datasets, API outputs and other
 //! consumers so impact analysis can include them without the transform engine
 //! hard-coding host features.
 

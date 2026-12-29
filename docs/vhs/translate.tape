@@ -1,4 +1,4 @@
-# Analyse a dbt project and emit a native Phlo workspace.
+# Analyse a dbt project and emit a native phlo workspace.
 Output docs/assets/translate.gif
 
 Set FontSize 15

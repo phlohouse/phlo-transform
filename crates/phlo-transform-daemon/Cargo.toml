@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-daemon"
-description = "Local semantic service for Phlo Transform."
+description = "Local semantic service for phlo-transform."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

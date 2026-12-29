@@ -11,7 +11,7 @@ from landing.events
 group by 1, 2
 ```
 
-If you run that once in a console, look at the result, and throw it away, you do not need Phlo Transform. You do not need dbt either. You barely need a file.
+If you run that once in a console, look at the result, and throw it away, you do not need phlo-transform. You do not need dbt either. You barely need a file.
 
 The interesting problems begin when the result stops being temporary.
 
@@ -52,7 +52,7 @@ marts.weekly_events
 
 Nothing created that graph for us. It already existed the moment one query read another result.
 
-This is the first useful idea in Phlo Transform:
+This is the first useful idea in phlo-transform:
 
 > **The dependency graph is a property of the SQL, not of the tool.**
 
@@ -70,7 +70,7 @@ marts.daily_events
 analytics.customer_value
 ```
 
-A relation may be an external input that Phlo Transform does not build, or it may be the physical output of a model that Phlo Transform does build.
+A relation may be an external input that phlo-transform does not build, or it may be the physical output of a model that phlo-transform does build.
 
 That gives us two more useful terms:
 
@@ -146,7 +146,7 @@ The important point is that the model describes *what the data means*. The engin
 
 ## Desired state and current state
 
-Phlo Transform's planning model becomes much easier to understand if you separate two worlds.
+phlo-transform's planning model becomes much easier to understand if you separate two worlds.
 
 ### Desired state
 
@@ -163,7 +163,7 @@ These inputs produce a content-addressed model version.
 
 ### Current state
 
-The state store records what Phlo Transform previously materialised:
+The state store records what phlo-transform previously materialised:
 
 - model version;
 - environment;
@@ -185,7 +185,7 @@ CACHED  the required verified output already exists and can be adopted here
 
 We will unpack all three later. For now, notice the important property: these are decisions backed by evidence, not merely commands.
 
-## The basic Phlo Transform loop
+## The basic phlo-transform loop
 
 A local workspace can start with no external infrastructure:
 
@@ -224,7 +224,7 @@ Because once transformations are shared, stored and changed over time, the hard 
 
 Those are build-system questions.
 
-Phlo Transform starts from that premise and tries to remove everything that does not follow from it.
+phlo-transform starts from that premise and tries to remove everything that does not follow from it.
 
 The next step is the source language itself. If SQL already contains relation names and expressions, how much additional syntax does a compiler actually need?
 

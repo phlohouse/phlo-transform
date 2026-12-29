@@ -1,4 +1,4 @@
-//! SQL parsing, directive parsing and relation extraction for Phlo Transform.
+//! SQL parsing, directive parsing and relation extraction for phlo-transform.
 //!
 //! This crate is deliberately low-level: it knows how to turn SQL text into a
 //! real AST (via `sqlparser-rs`), pull model header directives out of the raw
@@ -8,7 +8,7 @@
 //!
 //! Keeping this crate free of semantic concepts is what allows a future
 //! importer (for example a dbt frontend) to reuse parsing without inheriting
-//! the native Phlo filesystem frontend.
+//! the native phlo filesystem frontend.
 
 pub mod directives;
 pub mod parse;

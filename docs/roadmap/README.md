@@ -1,4 +1,4 @@
-# Phlo Transform implementation roadmap
+# phlo-transform implementation roadmap
 
 This folder breaks [`SPEC.md`](../../SPEC.md) into implementation phases.
 
@@ -13,16 +13,16 @@ The roadmap is ordered by architectural dependency rather than by marketing rele
 | [2 — Typed compiler and lineage](02-typed-compiler-lineage.md) | Resolve columns/types and derive column lineage, contracts and impact | 1 |
 | [3 — State-aware execution](03-state-aware-execution.md) | Content-address model versions and rebuild only what is required | 2 |
 | [4 — Incremental models](04-incremental-models.md) | Add declarative append/key/partition/window incremental strategies | 3 |
-| [5 — Nessie and WAP](05-nessie-wap.md) | Branch-native environments, Write-Audit-Publish, promotion and rollback | 4 |
+| [5 — Nessie and WAP](05-nessie-wap.md) | Branch-native environments, write-audit-publish, promotion and rollback | 4 |
 | [6 — Data diff](06-data-diff.md) | Compare candidate and published data and use diffs as gates | 5 |
-| [7 — Workflow integration](07-workflow-integration.md) | Merge transform DAGs into wider Phlo workflow/data lineage | 2, 5 |
+| [7 — Workflow integration](07-workflow-integration.md) | Merge transform DAGs into wider phlo workflow/data lineage | 2, 5 |
 | [8 — Daemon and agent APIs](08-daemon-agent-apis.md) | Incremental compiler service, editor/UI integration and agent-native queries | 2, 3 |
 
 ## Parallel roadmap
 
 | Track | Outcome | Relationship to core roadmap |
 |---|---|---|
-| [dbt migration and translation](dbt-migration.md) | Analyse dbt projects and emit the simplest equivalent native Phlo Transform project | Design the frontend/semantic boundary in Phase 0; implementation can begin after Phase 1 and improve after Phase 2 |
+| [dbt migration and translation](dbt-migration.md) | Analyse dbt projects and emit the simplest equivalent native phlo-transform project | Design the frontend/semantic boundary in Phase 0; implementation can begin after Phase 1 and improve after Phase 2 |
 
 The dbt translator is deliberately **not** part of the critical path. It is a one-way migration frontend, not a dbt compatibility runtime. The core engine must remain free of dbt-specific semantics.
 
@@ -39,7 +39,7 @@ Audited against code and tests (not commit messages). Legend: **done**,
 | 2 typed compiler/lineage | partial | semantic IR, resolver, type inference, contracts, generated tests, lineage/impact; nested `array`/`map`/`row` types parsed; `lineage --upstream/--downstream` filter direction; `impact` accepts model or column and renders consumers. Gaps: offline column lineage needs catalogue schemas (model-level impact works offline); unsupported SQL is `Unknown` |
 | 3 state-aware execution | partial | versions, skip/build/cached, stale plans. Source states are wired: `Adapter::source_state` reads Iceberg snapshots (schema-fingerprint fallback) and CLI plan/apply/run enrich compilation with them. `cached` is executable: verified cross-environment adoption (Iceberg snapshot identity checked at plan and run time) with build fallback on stale evidence — covered live on Nessie. Gaps: non-Iceberg sources use schema rather than data state; adoption requires the relation to be visible through the target environment's binding (true for Nessie branch inheritance); no cross-adapter reuse |
 | 4 incremental models | partial | `@incremental` strategies; append/merge; partition replaces touched partitions; time-window uses a committed watermark with typed predicate and applied overlap; schema classification forces full rebuilds; Trino `MERGE` verified live on Iceberg. Gaps: incremental partition replacement uses a column-list delete (no metadata pruning); no schema/watermark test against every adapter |
-| 5 Nessie + WAP | partial | Nessie client boundary (REST v2, live-verified), `promote`/`rollback`/promotion artifact. `run`/`apply --ref <candidate> --from <base>` auto-creates the branch and a branch-scoped Trino catalog and writes candidate data; `plan`/`test --ref` resolve the same environment read-only. Catalog ownership is recorded so cleanup drops only catalogs Phlo created; `--environment` and `--ref` are aliases that must agree; `--nessie-catalog-uri` splits the warehouse-facing URI from the client endpoint. Promotion gates (run/tests/blocked/schema/data_diff/base/conflicts) run through one shared engine evaluation for CLI and daemon; live Nessie + Trino/Iceberg E2E covers isolation, diff, promotion, stale rejection and cleanup — including a CLI golden path (`golden_path.rs`). Gaps: no Iceberg snapshot in the promotion record, no automatic rebase of an advanced target; Nessie Iceberg catalog has no views |
+| 5 Nessie + WAP | partial | Nessie client boundary (REST v2, live-verified), `promote`/`rollback`/promotion artifact. `run`/`apply --ref <candidate> --from <base>` auto-creates the branch and a branch-scoped Trino catalogue and writes candidate data; `plan`/`test --ref` resolve the same environment read-only. Catalogue ownership is recorded so cleanup drops only catalogues phlo created; `--environment` and `--ref` are aliases that must agree; `--nessie-catalog-uri` splits the warehouse-facing URI from the client endpoint. Promotion gates (run/tests/blocked/schema/data_diff/base/conflicts) run through one shared engine evaluation for CLI and daemon; live Nessie + Trino/Iceberg E2E covers isolation, diff, promotion, stale rejection and cleanup — including a CLI golden path (`golden_path.rs`). Gaps: no Iceberg snapshot in the promotion record, no automatic rebase of an advanced target; Nessie Iceberg catalogue has no views |
 | 6 data diff | partial | keyed diff with per-column counts and configured policies/tolerances; real `TABLESAMPLE` sampling; partition comparison via Iceberg `$partitions` metadata (row-count fallback); populated schema diffs; stale-diff invalidation at promotion; live Trino coverage for keyed/tolerance/partition/sampled. Gaps: no statistical distribution summaries; no example-value redaction |
 | 7 workflow integration | partial | ownership, typed graph with `quality_gate`, cross-workflow policy, registered consumers. Missing: host workflow tasks/graph, transform-group invocation API, run correlation, gating API, e2e |
 | 8 daemon + agent APIs | partial | versioned local HTTP API, coherent snapshot, watcher/reload, `/v1/plan` with read-only environment resolution, operations API, API tests. Missing: targeted invalidation (full reload), benchmark, push diagnostics |
@@ -81,11 +81,11 @@ Phases 4–6 complete.
 
 Incremental models, Nessie branches, WAP, promotion, rollback and data diffs are available.
 
-### M4 — Phlo-native platform component
+### M4 — phlo-native platform component
 
 Phases 7–8 complete.
 
-Transforms participate in the wider Phlo workflow graph and the compiler becomes a reusable service for UI, CI, editors and agents.
+Transforms participate in the wider phlo workflow graph and the compiler becomes a reusable service for UI, CI, editors and agents.
 
 ## Cross-cutting rules
 
@@ -101,8 +101,8 @@ These rules apply to every phase:
 8. **Prefer semantic/AST hashes to raw text hashes.** Formatting-only changes should not rebuild data once canonicalisation exists.
 9. **Keep Trino first.** Add adapters only after the adapter contract is proven by a real second implementation.
 10. **Keep crates coarse until boundaries are demonstrated by implementation.**
-11. **Keep project frontends separate from the semantic core.** Native Phlo discovery and future importers such as dbt must lower into the same compiler representation without adding source-system-specific fields to core types.
-12. **Migration tools translate intent, not syntax.** A dbt feature should become the smallest equivalent native Phlo construct rather than a recreated dbt abstraction.
+11. **Keep project frontends separate from the semantic core.** Native phlo discovery and future importers such as dbt must lower into the same compiler representation without adding source-system-specific fields to core types.
+12. **Migration tools translate intent, not syntax.** A dbt feature should become the smallest equivalent native phlo construct rather than a recreated dbt abstraction.
 
 ## Suggested repository shape during early development
 

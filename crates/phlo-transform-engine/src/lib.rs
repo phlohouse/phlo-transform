@@ -1,4 +1,4 @@
-//! Phlo Transform engine.
+//! phlo-transform engine.
 //!
 //! Phase 1 turns the compiler into an MVP build engine: a compact adapter
 //! boundary, planning, dependency-aware bounded-concurrency execution,

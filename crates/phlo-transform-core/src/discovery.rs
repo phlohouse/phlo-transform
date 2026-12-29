@@ -1,4 +1,4 @@
-//! The native Phlo filesystem frontend.
+//! The native phlo filesystem frontend.
 //!
 //! Discovers `.sql` transforms across the conventional roots
 //! (`transforms/**` and `domains/*/transform/**`) plus any configured
@@ -35,7 +35,7 @@ const DEFAULT_EXCLUDES: &[&str] = &[
     "**/node_modules/**",
 ];
 
-/// Load and lower a native Phlo workspace.
+/// Load and lower a native phlo workspace.
 ///
 /// Fatal setup problems (a missing workspace root or unreadable config) are
 /// returned as `Err`. Per-file problems are attached to

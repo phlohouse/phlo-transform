@@ -24,7 +24,7 @@ The engine must support:
 - basic relation metadata introspection;
 - structured Trino errors.
 
-Do not expose every Trino client setting through Phlo configuration initially.
+Do not expose every Trino client setting through phlo configuration initially.
 
 ### Materialisations
 

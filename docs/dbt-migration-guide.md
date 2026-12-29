@@ -1,13 +1,13 @@
-# Guide: migrating a dbt project to Phlo Transform
+# Guide: migrating a dbt project to phlo-transform
 
 This guide walks through converting an existing dbt project into a native
-Phlo Transform workspace and running it — from the first analysis through to
+phlo-transform workspace and running it — from the first analysis through to
 incremental rebuilds. It uses `fixtures/dbt-shop`, a small but realistic dbt
 project: two sources, staging views, a table mart, a keyed (`merge`)
 incremental, a watermark incremental, folder-level config and schema tests.
 
 The translator is a **one-way migration tool, not a dbt runtime**. Jinja is
-scanned and classified, never executed, and the output is plain Phlo SQL —
+scanned and classified, never executed, and the output is plain phlo SQL —
 simpler than the dbt input. See [`dbt-migration.md`](dbt-migration.md) for the
 full translation table.
 
@@ -143,7 +143,7 @@ where ordered_at > (select max(ordered_at) from {{ this }})
 {% endif %}
 ```
 
-**Phlo output** (`transforms/marts/orders_incremental.sql`):
+**phlo output** (`transforms/marts/orders_incremental.sql`):
 
 ```sql
 -- translated from dbt model `orders_incremental` (models/marts/orders_incremental.sql)
@@ -198,7 +198,7 @@ the model compiles. Common fixes:
 | project/package macro call with a dynamic body (`{% %}` statements, `run_query`) | inline the equivalent SQL by hand — simple expression-body macros and helpers like `dbt_utils.star`/`generate_surrogate_key`/`safe_cast`, `dbt_date.get_base_dates`, `dbt.date_trunc`/`current_timestamp` already lower statically |
 | `ephemeral` model | emitted as a view — usually fine; inline it into consumers if you want it gone |
 | `is_incremental()` else-branch kept | model is a correct full-refresh; add `@incremental` if you want incremental behaviour |
-| `env_var`/`target.*`/`run_started_at` | replace with a literal or a Phlo-native mechanism |
+| `env_var`/`target.*`/`run_started_at` | replace with a literal or a phlo-native mechanism |
 | unresolved `ref`/`source`/`var` | fix the name or supply the var |
 
 Seed CSVs are copied to `seeds/` and load automatically at `run` time —
@@ -278,7 +278,7 @@ phlo-transform run
 ```
 
 The DuckDB adapter is the local/dev path; Trino + Iceberg + Nessie is the
-production path (branches, Write-Audit-Publish, promotion, data diffs — see
+production path (branches, write-audit-publish, promotion, data diffs — see
 [`docs/wap.md`](wap.md) and [`docs/diff.md`](diff.md)).
 
 ## 8. Troubleshooting

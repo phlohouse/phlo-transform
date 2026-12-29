@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-engine"
-description = "Planning, scheduling, execution, state and artifacts for Phlo Transform."
+description = "Planning, scheduling, execution, state and artifacts for phlo-transform."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

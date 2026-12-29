@@ -1,6 +1,6 @@
 # Lineage
 
-Phlo's lineage is a **canonical graph built once from compiler output**, not a
+phlo's lineage is a **canonical graph built once from compiler output**, not a
 set of reports derived independently. `lineage`, `impact`, planning,
 `openlineage` export and future consumers all read the same structure:
 
@@ -13,7 +13,7 @@ OpenLineageExporter   (crates/phlo-transform-openlineage)
 ```
 
 ```text
-              Phlo Lineage Graph
+              phlo Lineage Graph
                      │
        ┌─────────────┼──────────────┐
        ▼             ▼              ▼
@@ -238,7 +238,7 @@ against the OpenLineage 2-0-2 spec (the test suite checks this against the
 vendored JSON schemas). The document serializes as the event array itself,
 so it is a valid request body for the OpenLineage batch endpoint.
 
-Each standard facet names its own published schema URL; Phlo metadata with
+Each standard facet names its own published schema URL; phlo metadata with
 no standard equivalent rides in namespaced `phlo_job` / `phlo_dataset`
 facets whose schemas are published under `schemas/facets/` in this
 repository, referenced by the immutable `schemas-facets-1.0.0` tag rather

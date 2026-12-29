@@ -4,7 +4,7 @@
 
 Make state a first-class build-system primitive.
 
-At the end of this phase, Phlo Transform should determine whether a model needs rebuilding by comparing a canonical desired model version with the materialised version recorded from prior successful execution.
+At the end of this phase, phlo-transform should determine whether a model needs rebuilding by comparing a canonical desired model version with the materialised version recorded from prior successful execution.
 
 The goal is not simply faster runs. The deeper goal is deterministic, explainable model identity and reproducibility.
 
@@ -119,7 +119,7 @@ For Iceberg, support richer state later/where already practical:
 - snapshot ID;
 - schema ID;
 - partition spec ID;
-- catalog reference.
+- catalogue reference.
 
 Do not force all source adapters into Iceberg semantics.
 

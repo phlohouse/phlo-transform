@@ -19,10 +19,10 @@ Nessie references — `--from`, `--ref` or `--environment` names the candidate
 `--partition` and `--sample` do not apply). When a Nessie endpoint is
 configured both references must exist; a typo errors rather than producing a
 misleading report. Candidate relations resolve through the provisioned
-catalog recorded in the environment evidence (per-candidate, exported to
+catalogue recorded in the environment evidence (per-candidate, exported to
 `environment_<ref>.json`, falling back to the `phlo_<ref>_<hash>`
 convention); the base resolves through the
-workspace catalog for `main` or the same convention for other refs.
+workspace catalogue for `main` or the same convention for other refs.
 Recorded materialisation targets take precedence over both — and for
 `main`, records from runs with no `--ref` (the default environment) count
 too.
@@ -87,7 +87,7 @@ phlo-transform diff assay.results --sample 0.05 --json
 resolve the same way as a branch diff: a recorded materialisation names the
 relation the environment actually wrote (and the version that wrote it, for
 the audit's staleness check); a `--ref` environment resolves through its
-provisioned catalog and the base defaults to `main`. A diff that ends up
+provisioned catalogue and the base defaults to `main`. A diff that ends up
 comparing a relation to itself is still printable, but
 `promote --require-diff` rejects it — it measured nothing. Diff results are
 written to `.phlo/transform/diff.json`.

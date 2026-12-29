@@ -22,13 +22,13 @@ pub mod codes {
     pub const JINJA_STATEMENT: &str = "DBT005";
     /// `is_incremental()` was used in a pattern with no native strategy.
     pub const INCREMENTAL_PATTERN: &str = "DBT006";
-    /// A dbt config key has no Phlo equivalent and may matter.
+    /// A dbt config key has no phlo equivalent and may matter.
     pub const UNTRANSLATED_CONFIG: &str = "DBT007";
     /// A materialisation with no direct native equivalent.
     pub const MATERIALIZATION: &str = "DBT008";
     /// Environment-dependent behaviour (`env_var`, `target`, `run_started_at`).
     pub const ENVIRONMENT_DEPENDENT: &str = "DBT009";
-    /// A resource kind Phlo intentionally does not implement.
+    /// A resource kind phlo intentionally does not implement.
     pub const UNSUPPORTED_KIND: &str = "DBT010";
     /// The dbt resource is disabled (`enabled: false`).
     pub const DISABLED: &str = "DBT011";
@@ -132,7 +132,7 @@ pub struct ResourceOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
     pub classification: Classification,
-    /// Phlo-relative output path, when a file was emitted.
+    /// phlo-relative output path, when a file was emitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emitted_path: Option<String>,
     /// Human-readable descriptions of the semantic transformations applied.

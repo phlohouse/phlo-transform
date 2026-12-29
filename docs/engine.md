@@ -85,7 +85,7 @@ engine uses for source probes and seed loads: when a `default_catalog` is
 configured, a source written with fewer than three parts is qualified to
 `<default_catalog>.<schema>.<table>` (a source written as `external.feed`
 compiles to `memory.external.feed` in the config above), while a source
-already carrying an explicit catalog is left untouched. With no
+already carrying an explicit catalogue is left untouched. With no
 `default_catalog` configured, source names pass through unchanged. The
 rewrite mirrors relation extraction, including CTE scope, so a CTE that
 shadows a workspace model name is never rewritten.
@@ -148,8 +148,8 @@ into adapter error codes. `create_or_replace_table` performs
 The ClickHouse adapter (`phlo-transform-clickhouse`) speaks the ClickHouse
 HTTP interface (`--adapter clickhouse`, `PHLO_CLICKHOUSE_ENDPOINT`,
 `PHLO_CLICKHOUSE_USER`, `PHLO_CLICKHOUSE_DATABASE`; the password only from
-`PHLO_CLICKHOUSE_PASSWORD`). ClickHouse has databases, not catalogs: a
-model's schema is its database and a target that names a catalog is refused.
+`PHLO_CLICKHOUSE_PASSWORD`). ClickHouse has databases, not catalogues: a
+model's schema is its database and a target that names a catalogue is refused.
 Tables are `MergeTree` tables built with `CREATE OR REPLACE TABLE ... AS`;
 ClickHouse has no `MERGE`, so keyed merges and partition replacement are a
 lightweight `DELETE` of the matching rows followed by an `INSERT` (two
@@ -171,7 +171,7 @@ JWTs and re-signs them before they expire. Statements that run past the API's
 synchronous window are polled by handle, multi-partition results are fetched
 in full, and cancellation calls the statement's cancel endpoint.
 
-A model's catalog is its Snowflake database. Phlo Transform quotes
+A model's catalogue is its Snowflake database. phlo-transform quotes
 identifiers in lower case, while Snowflake folds unquoted names to upper case,
 so the adapter upper-cases quoted all-lower-case identifiers before sending a
 statement (`"shop__orders"` becomes `"SHOP__ORDERS"`, which unquoted SQL in
@@ -484,7 +484,7 @@ Written under `.phlo/transform/` with `schema_version = 3`:
 | `openlineage.json` | the same graph exported as an OpenLineage design-time document (a JSON array of valid `JobEvent`/`DatasetEvent`s) |
 | `plan.json` | plan id, adapter, environment, planned models/tests, diagnostics |
 | `run.json` | run id, plan id, `continued_from`, status, per-status counts, model/seed/test results with structured failures and attempts, events |
-| `environment.json` | provisioned base/candidate references and candidate catalog |
+| `environment.json` | provisioned base/candidate references and candidate catalogue |
 | `diff.json` | data/schema diff report (strategy, rows, columns, partitions, policies) |
 | `lineage_diff.json` | semantic lineage diff vs a Git baseline (nodes/edges added, removed, changed; orphaned consumers and affected downstream paths) bound to `base_kind`/`base_commit`, the candidate's git head + worktree state, and the Nessie pair when resolved |
 | `promotion.json` | promotion id, references/hashes, gates, conflicts, timestamp |
@@ -520,7 +520,7 @@ Later-phase features documented elsewhere:
 - contracts and schema-change classification — [`state.md`](state.md);
 - content-addressed versions and cache reuse — [`state.md`](state.md);
 - incremental materialisations — [`incremental.md`](incremental.md);
-- Nessie environments, WAP promotion and catalog ownership —
+- Nessie environments, WAP promotion and catalogue ownership —
   [`wap.md`](wap.md);
 - data diff — [`diff.md`](diff.md);
 - the HTTP/JSON service — [`daemon.md`](daemon.md).

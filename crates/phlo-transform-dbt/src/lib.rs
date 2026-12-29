@@ -1,8 +1,8 @@
-//! dbt-to-Phlo migration frontend.
+//! dbt-to-phlo migration frontend.
 //!
 //! A one-way translator: it analyses a dbt project (`dbt_project.yml`, models,
 //! property YAML, tests, macros, seeds, snapshots) and emits the smallest
-//! equivalent native Phlo Transform workspace — plain `.sql` models with
+//! equivalent native phlo-transform workspace — plain `.sql` models with
 //! `-- @` directives, `phlo.toml`/`transform.toml` config, `tests/` files —
 //! plus a machine-readable migration manifest.
 //!

@@ -1,6 +1,6 @@
-# The Phlo Transform series
+# The phlo-transform series
 
-This series explains Phlo Transform from first principles.
+This series explains phlo-transform from first principles.
 
 It does not begin with “here is a dbt alternative” because that skips the more useful questions:
 
@@ -28,7 +28,7 @@ The posts build those concepts up in sequence. You only need to be comfortable r
 | 7 | [Leaving dbt without losing your work](07-leaving-dbt.md) | Semantic migration, `CLEAN`/`REVIEW`/`UNSUPPORTED`, incrementals/tests/seeds/config translation and verified execution |
 | 8 | [How the execution engine works](08-how-execution-works.md) | DAG scheduling, bounded concurrency, seeds, tests, retries, cancellation, resume and retry-failed |
 | 9 | [A transformation engine for humans and machines](09-the-machine-interface.md) | The daemon API, read vs operation surfaces, idempotency, durable operation history, auth and agent-friendly semantics |
-| 10 | [Putting Phlo Transform together](10-putting-it-all-together.md) | Complete v0.1 lifecycle from blank workspace to verified cache reuse, audit and promotion |
+| 10 | [Putting phlo-transform together](10-putting-it-all-together.md) | Complete v0.1 lifecycle from blank workspace to verified cache reuse, audit and promotion |
 
 ## A few terms up front
 
@@ -39,11 +39,11 @@ You do not need to memorise these; each is explained properly in the relevant po
 - **Relation** — a queryable table/view-like object.
 - **Materialisation** — the physical representation of a model, such as a table, view or incremental table.
 - **DAG** — the directed acyclic graph formed by model/source dependencies.
-- **State** — durable evidence of what Phlo Transform previously ran or materialised.
+- **State** — durable evidence of what phlo-transform previously ran or materialised.
 - **Plan** — the comparison between desired compiled state and current recorded/live state.
 - **Output identity** — strong physical identity for a materialisation, such as an Iceberg snapshot id.
-- **Environment** — the logical execution context; on the lakehouse path it is tied to a Nessie reference and physical catalog binding.
-- **WAP** — Write-Audit-Publish: build in isolation, audit the result, then promote the exact audited state.
+- **Environment** — the logical execution context; on the lakehouse path it is tied to a Nessie reference and physical catalogue binding.
+- **WAP** — write-audit-publish: build in isolation, audit the result, then promote the exact audited state.
 
 ## What is current in this series
 

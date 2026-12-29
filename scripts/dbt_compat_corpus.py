@@ -736,7 +736,7 @@ def blocker_category(code: str, message: str) -> str:
     if code in ("DBT003", "DBT004", "DBT005"):
         return "dynamic Jinja/runtime behaviour"
     if code == "DBT008" or code == "DBT013":
-        return "native Phlo feature gap"
+        return "native phlo feature gap"
     if code in ("DBT006", "DBT007", "DBT010", "DBT014", "DBT015"):
         return "unsupported dbt concept"
     return "other"
@@ -768,7 +768,7 @@ def render_report(entries: list[dict[str, Any]]) -> str:
         "  `execute`-gated behaviour) stay REVIEW by design.",
         "- `ephemeral` models emit `-- @ephemeral` and are inlined into",
         "  dependents as subqueries; dbt unit tests, metrics and",
-        "  semantic-layer resources have no Phlo equivalent.",
+        "  semantic-layer resources have no phlo equivalent.",
         "- `verify` runs `translate --verify`: the generated workspace must",
         "  compile. Any REVIEW model keeps residual Jinja and fails the check",
         "  loudly, so `fail` is expected whenever REVIEW > 0.",

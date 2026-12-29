@@ -1,12 +1,12 @@
-# Phase 5 — Nessie-native environments and Write-Audit-Publish
+# Phase 5 — Nessie-native environments and write-audit-publish
 
 ## Objective
 
 Make versioned lakehouse state a first-class execution primitive.
 
-For the primary Phlo deployment, environments should map directly onto Nessie references rather than introducing a second, overlapping environment abstraction.
+For the primary phlo deployment, environments should map directly onto Nessie references rather than introducing a second, overlapping environment abstraction.
 
-Production transformation should use Write-Audit-Publish (WAP) by default:
+Production transformation should use write-audit-publish (WAP) by default:
 
 ```text
 WRITE
@@ -87,7 +87,7 @@ record candidate final hash
 ready for promotion
 ```
 
-Branch lifecycle metadata should be associated with the Phlo run/plan.
+Branch lifecycle metadata should be associated with the phlo run/plan.
 
 ## WAP execution
 
@@ -179,7 +179,7 @@ Be conservative initially.
 
 ## Conflict handling
 
-Nessie conflicts should be presented in Phlo terms where possible.
+Nessie conflicts should be presented in phlo terms where possible.
 
 Example:
 
@@ -223,7 +223,7 @@ Model-scoped rollback should be added only with explicit consistency checks.
 
 ## Branch cleanup
 
-Support cleanup of temporary CI/feature branches only when they are known Phlo-managed branches or the user explicitly targets them.
+Support cleanup of temporary CI/feature branches only when they are known phlo-managed branches or the user explicitly targets them.
 
 Never delete arbitrary Nessie references based on pattern matching alone.
 
@@ -330,7 +330,7 @@ Where feasible, verify candidate-writer credentials cannot promote if promotion 
 Phase 5 is complete when:
 
 1. a Nessie reference can be selected explicitly as a transform environment;
-2. candidate branches can be created and tracked by Phlo Transform;
+2. candidate branches can be created and tracked by phlo-transform;
 3. `apply` writes candidate data without changing `main`;
 4. contracts/tests/schema policy run before publication;
 5. `promote` merges only a successfully audited, still-valid candidate;
@@ -362,7 +362,7 @@ Implemented:
   non-destructive merge checks, merge against an expected target hash, assign
   (rollback) and delete.
 - `run`/`apply --ref <candidate> --from <base>` creates the candidate branch
-  from the base and a branch-scoped Trino catalog (dynamic catalog management;
+  from the base and a branch-scoped Trino catalogue (dynamic catalogue management;
   Trino cannot switch Nessie refs at query time) and compiles/applies against
   it, so candidate data is isolated from `main`.
 - `promote` enforces a successful candidate run, target staleness via the
@@ -379,6 +379,6 @@ Missing / deviated:
   recorded).
 - An advanced target is rejected rather than rebased; candidate cleanup is
   opt-in (`--cleanup`) rather than automatic.
-- Views are unsupported by Trino's Nessie Iceberg catalog, so view models
+- Views are unsupported by Trino's Nessie Iceberg catalogue, so view models
   cannot run in a Nessie candidate environment.
 
