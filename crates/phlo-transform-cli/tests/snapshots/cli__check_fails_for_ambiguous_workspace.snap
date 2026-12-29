@@ -16,4 +16,4 @@ error[RESOLUTION001]: ambiguous relation `results`
   assay.results
   manufacturing.results
   help: use a qualified model name
-  --> workflows/reporting/transforms/monthly.sql
+  --> domains/reporting/transform/monthly.sql

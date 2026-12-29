@@ -8,19 +8,19 @@ expression: "compiled(\"basic-multi-root\").graph_artifact()"
       "id": "model://assay/raw",
       "kind": "model",
       "name": "assay.raw",
-      "workflow": "assay"
+      "domain": "assay"
     },
     {
       "id": "model://assay/results",
       "kind": "model",
       "name": "assay.results",
-      "workflow": "assay"
+      "domain": "assay"
     },
     {
       "id": "model://reporting/monthly",
       "kind": "model",
       "name": "reporting.monthly",
-      "workflow": "reporting"
+      "domain": "reporting"
     },
     {
       "id": "source://external/raw_assay_results",

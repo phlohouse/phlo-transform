@@ -136,7 +136,7 @@ pub struct ModelDetail {
     pub name: String,
     pub namespace: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
+    pub domain: Option<String>,
     pub materialization: String,
     pub target: String,
     /// Short desired version hash.
@@ -212,7 +212,7 @@ pub struct GraphNodeArtifact {
     pub kind: &'static str,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
+    pub domain: Option<String>,
 }
 
 /// An edge in the serialised graph artifact.
@@ -326,7 +326,7 @@ impl Compilation {
                 id: model.id.uri(),
                 name: model.id.logical_name(),
                 namespace: model.namespace.to_string(),
-                workflow: model.workflow.clone(),
+                domain: model.domain.clone(),
                 materialization: model.config.materialization.to_string(),
                 target: model.target.display(),
                 version: model.version.short().to_string(),
@@ -485,7 +485,7 @@ impl Compilation {
                 id: source.uri(),
                 kind: "source",
                 name: source.logical_name(),
-                workflow: None,
+                domain: None,
             });
         }
         for test in &self.tests {
@@ -493,7 +493,7 @@ impl Compilation {
                 id: test.id.uri(),
                 kind: "quality_gate",
                 name: test.id.to_string(),
-                workflow: None,
+                domain: None,
             });
         }
 
@@ -583,7 +583,7 @@ fn model_node(model: &CompiledModel) -> GraphNodeArtifact {
         id: model.id.uri(),
         kind: "model",
         name: model.id.logical_name(),
-        workflow: model.workflow.clone(),
+        domain: model.domain.clone(),
     }
 }
 

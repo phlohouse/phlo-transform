@@ -1498,7 +1498,7 @@ fn plan_since_deleted_dependency_marks_dependents() {
 /// missing at run time, and a dependent of the failing model.
 fn resilience_workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    let transforms = dir.path().join("workflows/main/transforms");
+    let transforms = dir.path().join("domains/main/transform");
     std::fs::create_dir_all(&transforms).unwrap();
     std::fs::write(transforms.join("ok.sql"), "select 1 as id\n").unwrap();
     std::fs::write(
@@ -1623,7 +1623,7 @@ fn resume_continues_an_interrupted_run() {
     // to execute (~3s); `main.child` queues behind it.
     std::fs::write(
         dir.path()
-            .join("workflows/main/transforms/broken.sql"),
+            .join("domains/main/transform/broken.sql"),
         "-- @table\nselect sum(t1.x * t2.y) as total from range(0,300000) t1(x), range(0,3000) t2(y)\n",
     )
     .unwrap();
@@ -1651,7 +1651,7 @@ fn resume_continues_an_interrupted_run() {
     // resumed build is fast. `main.ok` is reused; `main.broken` and
     // `main.child` run, all under the same run id.
     std::fs::write(
-        dir.path().join("workflows/main/transforms/broken.sql"),
+        dir.path().join("domains/main/transform/broken.sql"),
         "select 1 as id\n",
     )
     .unwrap();

@@ -8,8 +8,8 @@ expression: compilation.diagnostics
     "severity": "error",
     "message": "duplicate transform namespace `dup`",
     "labels": [
-      "workflows/alpha/transforms",
-      "workflows/beta/transforms"
+      "domains/alpha/transform",
+      "domains/beta/transform"
     ],
     "help": "give each transform root a distinct namespace or remove the override"
   }

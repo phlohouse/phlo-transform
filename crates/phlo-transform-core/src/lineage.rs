@@ -204,9 +204,9 @@ pub struct NodeMeta {
     /// The model's materialization, for model nodes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub materialization: Option<String>,
-    /// Owning workflow, for models in workflow roots.
+    /// Owning domain, for models in domain roots.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
+    pub domain: Option<String>,
 }
 
 /// What kind of relationship an edge records.
@@ -324,7 +324,7 @@ impl LineageGraph {
                     path: model.path_display(),
                     version: Some(model.version.hash.clone()),
                     materialization: Some(model.config.materialization.to_string()),
-                    workflow: model.workflow.clone(),
+                    domain: model.domain.clone(),
                     ..NodeMeta::default()
                 },
             );
@@ -913,7 +913,7 @@ static EMPTY_META: NodeMeta = NodeMeta {
     confidence: None,
     generated: false,
     materialization: None,
-    workflow: None,
+    domain: None,
 };
 
 impl NodeMeta {
@@ -942,8 +942,8 @@ impl NodeMeta {
         if other.materialization.is_some() {
             self.materialization = other.materialization;
         }
-        if other.workflow.is_some() {
-            self.workflow = other.workflow;
+        if other.domain.is_some() {
+            self.domain = other.domain;
         }
         self.generated |= other.generated;
     }

@@ -70,9 +70,9 @@ struct Cli {
     #[arg(long, global = true)]
     tag: Option<String>,
 
-    /// Select models belonging to a workflow namespace.
+    /// Select models in a domain (`domains/<name>/transform/`).
     #[arg(long, global = true)]
-    workflow: Option<String>,
+    domain: Option<String>,
 
     /// Select models whose desired version differs from recorded state.
     #[arg(long, global = true)]
@@ -948,7 +948,7 @@ fn model_diagnostics(compilation: &Compilation, report: &InspectReport) -> Vec<D
 }
 
 /// The selector set for this invocation: positional selectors, `--select`
-/// and `--changed` unioned as include terms; `--tag`/`--workflow` intersect;
+/// and `--changed` unioned as include terms; `--tag`/`--domain` intersect;
 /// `--exclude` subtracts last; `--upstream`/`--downstream` expand.
 fn selector_set(cli: &Cli) -> Result<SelectorSet, String> {
     let positional: &[String] = match &cli.command {
@@ -978,7 +978,7 @@ fn selector_set(cli: &Cli) -> Result<SelectorSet, String> {
             || !cli.select.is_empty()
             || !cli.exclude.is_empty()
             || cli.tag.is_some()
-            || cli.workflow.is_some()
+            || cli.domain.is_some()
             || cli.changed
             || cli.since.is_some()
             || cli.upstream
@@ -997,8 +997,8 @@ fn selector_set(cli: &Cli) -> Result<SelectorSet, String> {
     if let Some(tag) = &cli.tag {
         filter.push(format!("tag:{tag}"));
     }
-    if let Some(workflow) = &cli.workflow {
-        filter.push(format!("namespace:{workflow}"));
+    if let Some(domain) = &cli.domain {
+        filter.push(format!("domain:{domain}"));
     }
     let mut set = SelectorSet::parse(
         &include,
@@ -3960,14 +3960,17 @@ fn run_translate(
 /// `init`: scaffold a minimal runnable workspace.
 fn run_init(cli: &Cli) -> Result<ExitCode, String> {
     let root = &cli.root;
-    if root.join("phlo.toml").exists() || root.join("transforms").exists() {
+    if root.join("phlo.toml").exists()
+        || root.join("transforms").exists()
+        || root.join("domains").exists()
+    {
         return Err(format!(
-            "{} already looks like a Phlo workspace (phlo.toml or transforms/ exists)",
+            "{} already looks like a Phlo workspace (phlo.toml, transforms/ or domains/ exists)",
             root.display()
         ));
     }
-    std::fs::create_dir_all(root.join("transforms/example"))
-        .and_then(|_| std::fs::create_dir_all(root.join("tests")))
+    std::fs::create_dir_all(root.join("domains/example/transform"))
+        .and_then(|_| std::fs::create_dir_all(root.join("domains/example/checks")))
         .map_err(|error| format!("could not create workspace: {error}"))?;
 
     std::fs::write(
@@ -3976,17 +3979,17 @@ fn run_init(cli: &Cli) -> Result<ExitCode, String> {
     )
     .map_err(|error| error.to_string())?;
     std::fs::write(
-        root.join("transforms/example/raw_events.sql"),
+        root.join("domains/example/transform/raw_events.sql"),
         "-- @table\n-- @key id\n\nselect 1 as id, 'signup' as kind, date '2024-01-01' as ts\nunion all\nselect 2, 'purchase', date '2024-01-01'\nunion all\nselect 3, 'signup', date '2024-01-02'\n",
     )
     .map_err(|error| error.to_string())?;
     std::fs::write(
-        root.join("transforms/example/daily_events.sql"),
+        root.join("domains/example/transform/daily_events.sql"),
         "select\n    ts,\n    kind,\n    count(*) as events\nfrom example.raw_events\ngroup by ts, kind\n",
     )
     .map_err(|error| error.to_string())?;
     std::fs::write(
-        root.join("tests/daily_events_id_present.sql"),
+        root.join("domains/example/checks/daily_events_id_present.sql"),
         "select * from example.daily_events where ts is null or kind is null\n",
     )
     .map_err(|error| error.to_string())?;
@@ -4008,9 +4011,9 @@ fn run_init(cli: &Cli) -> Result<ExitCode, String> {
         "root": root.display().to_string(),
         "files": [
             "phlo.toml",
-            "transforms/example/raw_events.sql",
-            "transforms/example/daily_events.sql",
-            "tests/daily_events_id_present.sql",
+            "domains/example/transform/raw_events.sql",
+            "domains/example/transform/daily_events.sql",
+            "domains/example/checks/daily_events_id_present.sql",
         ],
         "next": [
             "phlo-transform check",
@@ -4053,7 +4056,7 @@ async fn run_doctor(cli: &Cli) -> Result<ExitCode, String> {
     // 1. Workspace root.
     let looks_like_workspace = cli.root.join("phlo.toml").exists()
         || cli.root.join("transforms").is_dir()
-        || cli.root.join("workflows").is_dir();
+        || cli.root.join("domains").is_dir();
     record(DoctorCheck {
         name: "workspace",
         status: if cli.root.is_dir() && looks_like_workspace {
@@ -4065,7 +4068,7 @@ async fn run_doctor(cli: &Cli) -> Result<ExitCode, String> {
             format!("{}", cli.root.display())
         } else {
             format!(
-                "no phlo.toml, transforms/ or workflows/ under {}; run `phlo-transform init` or pass `-r <workspace>`",
+                "no phlo.toml, transforms/ or domains/ under {}; run `phlo-transform init` or pass `-r <workspace>`",
                 cli.root.display()
             )
         },

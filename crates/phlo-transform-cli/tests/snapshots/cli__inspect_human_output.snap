@@ -4,7 +4,7 @@ expression: stdout(&output)
 ---
 Model:         assay.results
 ID:            model://assay/results
-Path:          workflows/assay/transforms/results.sql
+Path:          domains/assay/transform/results.sql
 Materialized:  view
 Target:        assay.results
 Pinned:        (none)

@@ -9,18 +9,18 @@ expression: stdout(&output)
     "depends_on": [
       "assay.results"
     ],
+    "domain": "reporting",
     "id": "model://reporting/monthly",
     "materialization": "view",
     "name": "reporting.monthly",
     "namespace": "reporting",
-    "path": "workflows/reporting/transforms/monthly.sql",
+    "path": "domains/reporting/transform/monthly.sql",
     "sources": [],
     "sql": "select * from assay.results\n",
     "target": "reporting.monthly",
     "tests": [],
     "used_by": [],
-    "version": "0f91c75",
-    "workflow": "reporting"
+    "version": "0f91c75"
   },
   "state": {
     "current": null,

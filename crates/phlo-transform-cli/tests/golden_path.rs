@@ -41,7 +41,7 @@ const CANDIDATE: &str = "ci/golden";
 /// The workspace under test: two models and a custom test, in a Git repo so
 /// `--since` has a change set to resolve.
 fn write_workspace(root: &Path, results_value: i32) {
-    let transforms = root.join("workflows/assay/transforms");
+    let transforms = root.join("domains/assay/transform");
     std::fs::create_dir_all(&transforms).unwrap();
     std::fs::create_dir_all(root.join("tests")).unwrap();
     std::fs::write(
@@ -255,7 +255,7 @@ async fn golden_path() {
 
     // --- induce a failure, then retry the failed portion -------------------
     std::fs::write(
-        root.join("workflows/assay/transforms/results.sql"),
+        root.join("domains/assay/transform/results.sql"),
         "select id, 1/0 as value from assay.raw",
     )
     .unwrap();

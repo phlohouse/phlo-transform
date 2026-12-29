@@ -11,8 +11,8 @@ expression: compilation.diagnostics
       "shared.thing"
     ],
     "labels": [
-      "workflows/assay/transforms/a.sql",
-      "workflows/assay/transforms/b.sql"
+      "domains/assay/transform/a.sql",
+      "domains/assay/transform/b.sql"
     ]
   }
 ]

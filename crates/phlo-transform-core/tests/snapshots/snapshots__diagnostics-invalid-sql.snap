@@ -10,6 +10,6 @@ expression: compilation.diagnostics
     "models": [
       "assay.broken"
     ],
-    "path": "workflows/assay/transforms/broken.sql"
+    "path": "domains/assay/transform/broken.sql"
   }
 ]

@@ -11,8 +11,8 @@ expression: compilation.diagnostics
       "assay.thing"
     ],
     "labels": [
-      "transforms/assay/thing.sql",
-      "workflows/assay/transforms/thing.sql"
+      "domains/assay/transform/thing.sql",
+      "transforms/assay/thing.sql"
     ]
   }
 ]

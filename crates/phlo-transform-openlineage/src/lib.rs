@@ -22,7 +22,7 @@
 //!
 //! * Model → `Job` (`namespace: phlo`, `name: assay.results`) with the
 //!   `jobType` facet and a custom `phlo_job` facet carrying the model's
-//!   path, materialization, workflow and content-addressed version.
+//!   path, materialization, domain and content-addressed version.
 //! * Dataset (model output, source, seed) → `Dataset` with `schema`,
 //!   `datasetType`, `symlinks` (the physical target relation — present only
 //!   for materializations that create one) and a custom `phlo_dataset`
@@ -182,7 +182,7 @@ pub struct PhloJobFacet {
     pub path: Option<String>,
     pub materialization: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
+    pub domain: Option<String>,
     /// Content-addressed desired version.
     pub version: String,
 }
@@ -473,7 +473,7 @@ impl<'a> OpenLineageExporter<'a> {
                 uri: id.uri(),
                 path: meta.path.clone(),
                 materialization: meta.materialization.clone().unwrap_or_default(),
-                workflow: meta.workflow.clone(),
+                domain: meta.domain.clone(),
                 version: meta.version.clone().unwrap_or_default(),
             }),
         };
@@ -689,5 +689,5 @@ static EMPTY_META: phlo_transform_core::NodeMeta = phlo_transform_core::NodeMeta
     confidence: None,
     generated: false,
     materialization: None,
-    workflow: None,
+    domain: None,
 };

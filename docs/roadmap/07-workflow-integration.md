@@ -368,7 +368,7 @@ Phase 7 is complete when:
 ## Implementation notes
 
 Phase 7 is **partially implemented** (transform-side only; audited against code
-and tests). See [`docs/workflow.md`](../workflow.md).
+and tests). See [`docs/domains.md`](../domains.md).
 
 Implemented:
 

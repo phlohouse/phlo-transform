@@ -7,7 +7,7 @@ It is intentionally not a dbt compatibility project. The goal is a smaller, more
 ## Core ideas
 
 - SQL-first: ordinary SQL relations should create dependencies without requiring `ref()`.
-- Workspace-native: transforms can live in `transforms/**`, `workflows/*/transforms/**`, and configured roots while remaining one graph.
+- Workspace-native: transforms can live in `transforms/**`, `domains/*/transform/**`, and configured roots while remaining one graph.
 - Compiler-driven: parse and resolve SQL into a typed semantic representation before execution.
 - Minimal configuration: infer model identity, dependencies, sources, schemas and lineage where safe.
 - State-aware: treat desired versus materialised model versions as a build-system problem.
@@ -121,7 +121,7 @@ phlo-transform --root <workspace> --json plan
 ```
 
 Selectors: `--select assay.results`, `--select 'assay.*'`, `--upstream`,
-`--downstream`, `--tag qc`, `--workflow assay`.
+`--downstream`, `--tag qc`, `--domain assay`.
 
 ## Development
 
@@ -152,6 +152,6 @@ runs a disposable container and is executed explicitly in CI.
 - [Incremental models](docs/incremental.md)
 - [Nessie and WAP](docs/wap.md)
 - [Native data diff](docs/diff.md)
-- [Workflow integration](docs/workflow.md)
+- [Domain integration](docs/domains.md)
 - [Phlo integration](docs/phlo-integration.md)
 - [Daemon and agent APIs](docs/daemon.md)

@@ -38,7 +38,7 @@ use std::path::Path;
 
 pub use compile::{compile, compile_with_options, compile_with_provider};
 pub use compiled::{Compilation, CompiledModel, CompiledSeed, CompiledTest};
-pub use config::CrossWorkflowPolicy;
+pub use config::CrossDomainPolicy;
 pub use consumers::{ConsumerRegistry, EmptyConsumerRegistry, StaticConsumerRegistry};
 pub use diagnostics::{codes, Diagnostic, Severity};
 pub use discovery::{load_project, model_id_for_path};
