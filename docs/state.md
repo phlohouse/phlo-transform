@@ -31,14 +31,14 @@ hash = H(
 - `source_state_hash` folds in `SourceStateProvider` values for external
   sources.
 - `compiler_semantics_version` is an explicit constant bumped only when
-  compilation/materialisation semantics change (v3: the catalog left the
+  compilation/materialisation semantics change (v3: the catalogue left the
   target input — see below).
 - `target_hash` covers the *content slot* — `schema.table` — and the
-  materialisation. The catalog is deliberately absent: it is each
+  materialisation. The catalogue is deliberately absent: it is each
   environment's binding of the slot to a physical location, not model
   content, so identical content must hash identically in `main` and in a
-  candidate catalog for cross-environment reuse to be possible. Target
-  *moves* (a different catalog) are still detected — `diff_reasons`
+  candidate catalogue for cross-environment reuse to be possible. Target
+  *moves* (a different catalogue) are still detected — `diff_reasons`
   compares full target displays, and `changed_models` does too.
 
 `phlo-transform-core` exposes `compile_with_options(project, schemas,
@@ -68,8 +68,8 @@ materialised in the current environment but a record for another environment
 vouches for the same physical output — reachable here. A version hash alone
 is *not* enough: the record must also
 
-- name the same content slot (`schema.table`; the catalog may differ —
-  under Nessie each environment's catalog is a branch view of the same
+- name the same content slot (`schema.table`; the catalogue may differ —
+  under Nessie each environment's catalogue is a branch view of the same
   repository, so the base's slot *is* the candidate's slot, bound under a
   different name);
 - have been produced by the same adapter — execution semantics differ across
@@ -86,8 +86,8 @@ environment-local materialisation record is persisted naming the source's
 run id and timestamp — the run produced no new output — and the source
 environment's time-window watermark is copied. A stale or unreadable
 identity flips the action back to `build` with a `cache_miss` reason.
-Adoption is also how a catalog retarget lands: a same-version record whose
-recorded target differs by catalog adopts the output at the new target when
+Adoption is also how a catalogue retarget lands: a same-version record whose
+recorded target differs by catalogue adopts the output at the new target when
 the identity verifies, rather than rebuilding identical content.
 
 `output_identity` is the adapter's strong physical identity: an unchanged

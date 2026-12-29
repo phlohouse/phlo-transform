@@ -271,7 +271,7 @@ struct Cli {
 /// Export formats for `lineage --format`.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 enum LineageFormat {
-    /// Phlo's canonical lineage graph document.
+    /// phlo's canonical lineage graph document.
     Graph,
     /// An OpenLineage document: a JSON array of spec-valid JobEvents and
     /// DatasetEvents — a valid batch-endpoint payload.
@@ -369,7 +369,7 @@ enum Command {
         /// Omit to print the model graph (optionally scoped by selectors).
         target: Option<String>,
         /// Export the canonical lineage graph instead of the human listing:
-        /// `graph` emits Phlo's structured document, `openlineage` emits a
+        /// `graph` emits phlo's structured document, `openlineage` emits a
         /// JSON array of OpenLineage JobEvents and DatasetEvents.
         #[arg(long, value_enum)]
         format: Option<LineageFormat>,
@@ -446,7 +446,7 @@ enum Command {
         #[arg(long)]
         sample: Option<f64>,
     },
-    /// Translate a foreign project into a native Phlo workspace
+    /// Translate a foreign project into a native phlo workspace
     /// (`--from dbt`; `--from` is a global flag).
     Translate {
         /// Analysis only: print the migration report, write nothing.
@@ -479,7 +479,7 @@ enum Command {
     /// version, execution adapters and run features — so a host can check
     /// capabilities instead of assuming them. Needs no workspace.
     Capabilities,
-    /// Scaffold a new Phlo workspace at `--root`.
+    /// Scaffold a new phlo workspace at `--root`.
     Init,
     /// Print the last generated manifest artifact.
     Manifest,
@@ -550,7 +550,7 @@ async fn run(cli: &Cli) -> Result<ExitCode, String> {
         );
     }
 
-    // Commands that do not need a valid Phlo workspace at --root.
+    // Commands that do not need a valid phlo workspace at --root.
     match &cli.command {
         Command::Daemon {
             port,
@@ -3858,7 +3858,7 @@ async fn run_daemon(
 }
 
 /// `translate --from dbt`: analyse a dbt project and optionally emit a native
-/// Phlo workspace. Analysis is the default; writing requires `--out`.
+/// phlo workspace. Analysis is the default; writing requires `--out`.
 fn run_translate(
     cli: &Cli,
     check: bool,
@@ -3965,7 +3965,7 @@ fn run_init(cli: &Cli) -> Result<ExitCode, String> {
         || root.join("domains").exists()
     {
         return Err(format!(
-            "{} already looks like a Phlo workspace (phlo.toml, transforms/ or domains/ exists)",
+            "{} already looks like a phlo workspace (phlo.toml, transforms/ or domains/ exists)",
             root.display()
         ));
     }
@@ -4023,7 +4023,7 @@ fn run_init(cli: &Cli) -> Result<ExitCode, String> {
     if cli.json {
         print_json(&payload)?;
     } else {
-        println!("Initialised a Phlo workspace at {}", root.display());
+        println!("Initialised a phlo workspace at {}", root.display());
         println!();
         println!("Next:");
         println!("  phlo-transform check");
@@ -5559,7 +5559,7 @@ mod tests {
         };
         git(&["init", "-q", "-b", "main"]);
         git(&["config", "user.email", "test@phlo.dev"]);
-        git(&["config", "user.name", "Phlo Test"]);
+        git(&["config", "user.name", "phlo Test"]);
         std::fs::write(root.join("phlo.toml"), "[transform]\n").expect("toml");
         git(&["add", "-A"]);
         git(&["commit", "-qm", "init"]);
@@ -5639,7 +5639,7 @@ mod tests {
         };
         git(&["init", "-q", "-b", "main"]);
         git(&["config", "user.email", "test@phlo.dev"]);
-        git(&["config", "user.name", "Phlo Test"]);
+        git(&["config", "user.name", "phlo Test"]);
         std::fs::write(root.join("phlo.toml"), "[transform]\n").expect("toml");
         git(&["add", "-A"]);
         git(&["commit", "-qm", "init"]);

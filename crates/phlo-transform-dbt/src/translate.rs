@@ -1,7 +1,7 @@
 //! The translation pipeline.
 //!
 //! Loads the dbt project model, lowers each resource to the smallest native
-//! Phlo representation, and produces emitted files plus a report/manifest.
+//! phlo representation, and produces emitted files plus a report/manifest.
 //! Translation is deterministic: identical input produces identical output.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +56,7 @@ const ENVIRONMENT_EXPRS: &[&str] = &[
     "modules.itertools",
 ];
 
-/// dbt config keys that carry semantics Phlo cannot express; their presence
+/// dbt config keys that carry semantics phlo cannot express; their presence
 /// forces REVIEW.
 const REVIEW_CONFIG_KEYS: &[&str] = &[
     "pre-hook",
@@ -94,7 +94,7 @@ const IGNORED_CONFIG_KEYS: &[&str] = &[
     "on_configuration_change",
 ];
 
-/// Translate a loaded dbt project into a native Phlo workspace.
+/// Translate a loaded dbt project into a native phlo workspace.
 pub fn translate(project: &DbtProject) -> Translation {
     let mut ctx = Context::new(project);
 
@@ -188,7 +188,7 @@ pub fn translate(project: &DbtProject) -> Translation {
     collect_property_resources(project, &mut ctx, &mut outcomes);
 
     // Declared sources resolve to physical relations — CLEAN, with metadata
-    // carried in the manifest only (Phlo infers sources from SQL).
+    // carried in the manifest only (phlo infers sources from SQL).
     let source_names: Vec<(String, String)> = ctx.sources.keys().cloned().collect();
     for (source, table) in source_names {
         let info = ctx.sources[&(source.clone(), table.clone())].clone();
@@ -312,7 +312,7 @@ pub fn translate(project: &DbtProject) -> Translation {
             notes: Vec::new(),
             issues: vec![MigrationIssue::new(
                 codes::UNSUPPORTED_KIND,
-                "dbt snapshots have no Phlo equivalent",
+                "dbt snapshots have no phlo equivalent",
             )],
             source_hash: Some(hash_text(&snapshot.sql)),
         });
@@ -579,7 +579,7 @@ struct SchemaTarget {
 /// `Literal(custom)` for a configured schema, `Default` otherwise.
 ///
 /// When the macro references `target.name` and the profile declares more
-/// than one output, every target is evaluated — an emitted Phlo workspace
+/// than one output, every target is evaluated — an emitted phlo workspace
 /// is not dbt-target-specific, so the schema layout must agree under all
 /// of them. `Err` explains the first target/case that diverges or cannot
 /// be proven; it becomes a REVIEW issue.
@@ -670,7 +670,7 @@ fn eval_schema_name_macro(def: &MacroDef, ctx: &Context) -> Result<Vec<String>, 
     }
 
     // Which targets to evaluate: a macro that branches on `target.name`
-    // under a multi-output profile must agree for every output — a Phlo
+    // under a multi-output profile must agree for every output — a phlo
     // workspace is not dbt-target-specific.
     let uses_target_name = def.body.iter().any(|segment| match segment {
         Segment::Stmt { inner, .. } | Segment::Expr { inner, .. } => inner.contains("target.name"),
@@ -1086,7 +1086,7 @@ impl<'a> Context<'a> {
 
     /// `target.<field>` values that are identical under every declared
     /// `profiles.yml` output — the only `target.*` expressions that are
-    /// statically provable, since a Phlo workspace is not dbt-target-specific.
+    /// statically provable, since a phlo workspace is not dbt-target-specific.
     fn target_fields(&self) -> Vec<(String, String)> {
         let Some(profile) = &self.project.profile else {
             return Vec::new();
@@ -1297,7 +1297,7 @@ impl RootToml {
     }
 }
 
-/// Sanitize a path segment into a valid Phlo identifier segment.
+/// Sanitize a path segment into a valid phlo identifier segment.
 fn sanitize_segment(segment: &str) -> String {
     let cleaned: String = segment
         .chars()
@@ -1323,7 +1323,7 @@ fn emitted_segments(dir: &[String], stem: &str) -> Vec<String> {
     segments
 }
 
-/// The Phlo logical name for emitted segments (`transforms/<...>/<stem>.sql`).
+/// The phlo logical name for emitted segments (`transforms/<...>/<stem>.sql`).
 fn logical_name(segments: &[String], project_name: &str) -> String {
     match segments {
         [] | [_] => {
@@ -2607,7 +2607,7 @@ fn lower_helper(
         // `dbt.current_timestamp()` → `current_timestamp`.
         ("dbt", "current_timestamp") => "current_timestamp".to_string(),
         // `dbt.type_*()` — dbt's cross-database type names. This subset is a
-        // valid type name on every Phlo target (Trino, DuckDB, PostgreSQL),
+        // valid type name on every phlo target (Trino, DuckDB, PostgreSQL),
         // so no profile is required. `type_float` differs (`float` vs
         // `double`/`real`) and stays profile-gated below.
         ("dbt", "type_string") => "varchar".to_string(),
@@ -3890,7 +3890,7 @@ fn collect_model_properties(project: &DbtProject) -> BTreeMap<String, Value> {
     map
 }
 
-/// Translate one dbt model file into a native Phlo model file.
+/// Translate one dbt model file into a native phlo model file.
 fn translate_model(
     model: &crate::project::DbtSqlFile,
     ctx: &mut Context,
@@ -3919,7 +3919,7 @@ fn translate_model(
         outcome.emitted_path = None;
         outcome.issues.push(MigrationIssue::new(
             codes::DISABLED,
-            "model is disabled (`enabled: false`); Phlo has no disabled state",
+            "model is disabled (`enabled: false`); phlo has no disabled state",
         ));
         return (outcome, None);
     }
@@ -3980,7 +3980,7 @@ fn translate_model(
         outcome.emitted_path = None;
         outcome.issues.push(MigrationIssue::new(
             codes::DISABLED,
-            "model is disabled (`enabled = false`); Phlo has no disabled state",
+            "model is disabled (`enabled = false`); phlo has no disabled state",
         ));
         return (outcome, None);
     }
@@ -4046,14 +4046,14 @@ fn translate_model(
             }
         }
         if let Some(schema) = config_str(&dir_only_config, "schema") {
-            // Phlo's folder schema keys are relative to the transform root,
+            // phlo's folder schema keys are relative to the transform root,
             // including the namespace segment.
             let folder_key = model.dir.join("/");
             toml.set_folder(&folder_key, "schema", &format!("\"{schema}\""));
         }
     }
 
-    // Per-model literal `schema`: Phlo derives the target schema from the
+    // Per-model literal `schema`: phlo derives the target schema from the
     // logical identity (namespace) unless a folder config overrides it. When
     // the dbt schema equals the derived schema the config is a no-op; when it
     // differs, the model is emitted under a schema-named leaf folder carrying
@@ -4267,7 +4267,7 @@ fn translate_model(
     if merged.contains_key("alias") {
         outcome
             .notes
-            .push("`alias` dropped; Phlo derives target names from logical identity".to_string());
+            .push("`alias` dropped; phlo derives target names from logical identity".to_string());
     }
     let ignored: Vec<String> = merged
         .keys()
@@ -4313,7 +4313,7 @@ fn translate_model(
     }
     if merged.contains_key("on_schema_change") {
         outcome.notes.push(
-            "on_schema_change dropped; Phlo classifies schema changes at plan time".to_string(),
+            "on_schema_change dropped; phlo classifies schema changes at plan time".to_string(),
         );
     }
 
@@ -4739,7 +4739,7 @@ fn translate_generic_test(
                 }
             }
             // dbt_utils.not_constant — the test fails when the column takes only
-            // one distinct value (a Phlo test fails on returned rows).
+            // one distinct value (a phlo test fails on returned rows).
             "not_constant" => match column {
                 Some(column) => {
                     let group_by = args
@@ -5031,7 +5031,7 @@ fn emit_source_tests(
     if table_value.get("freshness").is_some() {
         outcome
             .notes
-            .push("freshness metadata recorded in manifest; Phlo models source freshness via source state".to_string());
+            .push("freshness metadata recorded in manifest; phlo models source freshness via source state".to_string());
     }
     if table_value
         .get("tests")
@@ -5151,37 +5151,37 @@ fn collect_property_resources(
                 "exposures",
                 ResourceKind::Exposure,
                 Classification::Unsupported,
-                "dbt exposures have no Phlo equivalent",
+                "dbt exposures have no phlo equivalent",
             ),
             (
                 "metrics",
                 ResourceKind::Exposure,
                 Classification::Unsupported,
-                "dbt metrics belong to a semantic layer, which Phlo does not implement",
+                "dbt metrics belong to a semantic layer, which phlo does not implement",
             ),
             (
                 "semantic_models",
                 ResourceKind::Exposure,
                 Classification::Unsupported,
-                "dbt semantic models belong to a semantic layer, which Phlo does not implement",
+                "dbt semantic models belong to a semantic layer, which phlo does not implement",
             ),
             (
                 "unit_tests",
                 ResourceKind::Exposure,
                 Classification::Unsupported,
-                "dbt unit tests have no Phlo equivalent",
+                "dbt unit tests have no phlo equivalent",
             ),
             (
                 "groups",
                 ResourceKind::Exposure,
                 Classification::Unsupported,
-                "dbt groups have no Phlo equivalent",
+                "dbt groups have no phlo equivalent",
             ),
             (
                 "snapshots",
                 ResourceKind::Snapshot,
                 Classification::Unsupported,
-                "dbt snapshots have no Phlo equivalent",
+                "dbt snapshots have no phlo equivalent",
             ),
         ] {
             if let Some(items) = file.root.get(key).and_then(Value::as_sequence) {

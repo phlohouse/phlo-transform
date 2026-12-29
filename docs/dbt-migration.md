@@ -4,7 +4,7 @@
 > DuckDB), see [`dbt-migration-guide.md`](dbt-migration-guide.md).
 
 `phlo-transform translate --from dbt` analyses a dbt project and emits the
-smallest equivalent native Phlo workspace. It is a one-way translator, not a
+smallest equivalent native phlo workspace. It is a one-way translator, not a
 dbt compatibility runtime: all dbt semantics live in the
 `phlo-transform-dbt` crate and never reach the compiler.
 
@@ -51,7 +51,7 @@ existing files unless `--overwrite` is passed. The manifest lands at
 
 ## What is translated
 
-| dbt | Phlo |
+| dbt | phlo |
 |---|---|
 | `{{ ref('m') }}` | the model's logical name (`staging.stg_orders`) |
 | `{{ ref('pkg', 'm') }}` (same project) | the model's logical name |
@@ -77,7 +77,7 @@ existing files unless `--overwrite` is passed. The manifest lands at
 | `{% do log(…) %}` / `print(…)` / `exceptions.warn(…)` / `return(…)` | dropped / statically returned |
 | `{{ target.type }}`, `{{ target.schema }}` and other scalar profile fields | the literal value from `profiles.yml`; unknown profiles stay REVIEW |
 | `{{ this.name }}` | the current model's name |
-| `{{ config(...) }}` with non-literal values (`target.type == 'x'`, `var()`, boolean project-macro wrappers) | evaluated statically; `enabled = false` marks the model UNSUPPORTED (Phlo has no disabled state) |
+| `{{ config(...) }}` with non-literal values (`target.type == 'x'`, `var()`, boolean project-macro wrappers) | evaluated statically; `enabled = false` marks the model UNSUPPORTED (phlo has no disabled state) |
 | `config(schema = 'literal')` differing from the derived namespace | model relocated under a `custom/` folder with `-- @id` preserving its logical name; dynamic schemas stay REVIEW |
 | `{{ pkg.macro(...) }}` where `pkg` is the project's own name | inlined like an unqualified project macro; `adapter.dispatch('m', '<project>')` resolves to `default__m`/adapter variants |
 | `{{ pkg.macro(...) }}` where `pkg` is a declared dependency | inlined from `dbt_packages/`/`local:` source under the same static rules as project macros; a unique unqualified name defined by exactly one installed package also resolves. Calls into a package that is not installed, or into `ref('pkg', 'm')` package models, stay REVIEW |
@@ -105,7 +105,7 @@ existing files unless `--overwrite` is passed. The manifest lands at
 | `contract: enforced: true` | `[model.*.contract]` + column types in `phlo.toml` |
 | `models: <proj>: <dir>: +materialized/+schema/+tags` | `transform.toml` folder config |
 | `models: <proj>: +materialized` | `default_materialization` in `phlo.toml` |
-| `{% macro generate_schema_name(custom_schema_name, node) %}` overrides | evaluated statically: its `{% set %}`/`{% if/elif/else %}` chain is run for every `(resource_type, schema)` case the project exercises (`node.resource_type`, `custom_schema_name [is] none`, `target.name`, `target.schema`, `| trim/lower/upper`); when the macro references `target.name` and `profiles.yml` declares multiple outputs, every output is evaluated and all must agree — a Phlo workspace is not dbt-target-specific. CLEAN only when every case resolves to the schema Phlo already emits; a diverging or unprovable case is REVIEW and names the target |
+| `{% macro generate_schema_name(custom_schema_name, node) %}` overrides | evaluated statically: its `{% set %}`/`{% if/elif/else %}` chain is run for every `(resource_type, schema)` case the project exercises (`node.resource_type`, `custom_schema_name [is] none`, `target.name`, `target.schema`, `| trim/lower/upper`); when the macro references `target.name` and `profiles.yml` declares multiple outputs, every output is evaluated and all must agree — a phlo workspace is not dbt-target-specific. CLEAN only when every case resolves to the schema phlo already emits; a diverging or unprovable case is REVIEW and names the target |
 | singular tests | `tests/**/*.sql` (same layout) |
 | `severity: warn` on a test, or in its `config:` | the generated or translated test gets a `-- @warn` header; `not_null` then becomes a test file instead of `@not-null` |
 | sources | resolved to physical relations; metadata in the manifest |

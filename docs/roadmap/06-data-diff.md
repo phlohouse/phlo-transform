@@ -4,7 +4,7 @@
 
 Make output changes inspectable at the data level, not merely at the SQL/model level.
 
-At the end of this phase, Phlo Transform should compare candidate and published model outputs, summarize meaningful row/value/schema changes, and optionally use those diffs as WAP promotion gates.
+At the end of this phase, phlo-transform should compare candidate and published model outputs, summarize meaningful row/value/schema changes, and optionally use those diffs as WAP promotion gates.
 
 Data diff is a core safety and review feature, especially for versioned Iceberg/Nessie environments where candidate and published states can coexist cleanly.
 
@@ -228,7 +228,7 @@ Example:
 include_examples = false
 ```
 
-or column-level metadata such as `sensitive = true` when the wider Phlo metadata model supports it.
+or column-level metadata such as `sensitive = true` when the wider phlo metadata model supports it.
 
 ## Diff policies
 

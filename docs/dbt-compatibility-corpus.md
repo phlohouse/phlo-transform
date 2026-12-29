@@ -22,7 +22,7 @@ project's `package-lock.yml`).
   `execute`-gated behaviour) stay REVIEW by design.
 - `ephemeral` models emit `-- @ephemeral` and are inlined into
   dependents as subqueries; dbt unit tests, metrics and
-  semantic-layer resources have no Phlo equivalent.
+  semantic-layer resources have no phlo equivalent.
 - `verify` runs `translate --verify`: the generated workspace must
   compile. Any REVIEW model keeps residual Jinja and fails the check
   loudly, so `fail` is expected whenever REVIEW > 0.
@@ -75,7 +75,7 @@ Ranked by the number of affected *active* models.
 | missing/static package translation | 273 | 488 |
 | unsupported dbt concept | 64 | 469 |
 | backend ambiguity | 27 | 89 |
-| native Phlo feature gap | 3 | 7 |
+| native phlo feature gap | 3 | 7 |
 | inactive/disabled resource | 0 | 545 |
 | other | 0 | 14 |
 

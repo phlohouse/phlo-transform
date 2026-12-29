@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-clickhouse"
-description = "ClickHouse adapter for Phlo Transform."
+description = "ClickHouse adapter for phlo-transform."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

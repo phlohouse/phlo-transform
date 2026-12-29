@@ -2,7 +2,7 @@
 
 ## Objective
 
-Promote Phlo Transform from a dependency-aware SQL runner into a semantic SQL compiler.
+Promote phlo-transform from a dependency-aware SQL runner into a semantic SQL compiler.
 
 At the end of this phase the engine should understand model outputs, columns and common expression types well enough to catch many errors before execution and derive model/column lineage and downstream impact directly from the compiler representation.
 

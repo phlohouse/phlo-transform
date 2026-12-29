@@ -1,7 +1,7 @@
 # Phase 5 Nessie environments and WAP
 
 Versioned lakehouse state is a first-class primitive: Nessie references are the
-environment, and production changes go through Write-Audit-Publish rather than
+environment, and production changes go through write-audit-publish rather than
 writing `main` directly.
 
 ## Nessie boundary
@@ -29,24 +29,24 @@ in-memory client.
 same logical environment for `plan`/`apply`/`run`/`test`; it is recorded in
 plans, runs and state. They are aliases — when both are given they must agree.
 Without a Nessie endpoint an environment is a state-scoping label only; with
-Nessie it maps to the candidate branch and its catalog. There is no separate
+Nessie it maps to the candidate branch and its catalogue. There is no separate
 environment abstraction layered on top of Nessie.
 
 Two Nessie addresses exist: `--nessie-endpoint` (or `PHLO_NESSIE_ENDPOINT`) is
 the REST endpoint this process calls, and `--nessie-catalog-uri` (or
-`PHLO_NESSIE_CATALOG_URI`) is the address written into provisioned catalogs —
-the one the warehouse uses. They default to the same value; set the catalog
+`PHLO_NESSIE_CATALOG_URI`) is the address written into provisioned catalogues —
+the one the warehouse uses. They default to the same value; set the catalogue
 URI when Trino reaches Nessie on a different address than the CLI does, e.g. a
 container-network hostname versus a host-mapped port.
 
-A provisioned candidate catalog is a branch view of the whole repository at
+A provisioned candidate catalogue is a branch view of the whole repository at
 the candidate ref, not a view over just the models a run produces. Compiled
 SQL therefore qualifies every external source reference into the
-environment's catalog — reads and writes both happen on the candidate
+environment's catalogue — reads and writes both happen on the candidate
 branch, so seeds loaded for a candidate and sources it reads are
 branch-consistent and nothing silently resolves through the warehouse's
-session catalog. Source schema enrichment, by contrast, always probes the
-project's own catalog, which is the only catalog guaranteed to exist while a
+session catalogue. Source schema enrichment, by contrast, always probes the
+project's own catalogue, which is the only catalogue guaranteed to exist while a
 read-only preview compiles.
 
 ## Reference management
@@ -62,16 +62,16 @@ phlo-transform ref delete ci/pr-1
 mutate Nessie references directly, and they do exactly what they say — nothing
 creates or deletes a branch as a side effect of another operation except the
 explicit provisioning on `apply`/`run --ref` and `--cleanup` on
-`promote`. `ref delete` also drops the environment's candidate catalog when
-recorded evidence says Phlo provisioned it (`catalog_status = created`) — a
-catalog Phlo did not provably create is left in place and reported rather than
+`promote`. `ref delete` also drops the environment's candidate catalogue when
+recorded evidence says phlo provisioned it (`catalog_status = created`) — a
+catalogue phlo did not provably create is left in place and reported rather than
 dropped. Both `ref delete` and `--cleanup` are idempotent: a branch that is
 already gone counts as deleted, so a retry after a partially-completed cleanup
 still reaches the evidence-removal step. `plan`/`test --ref` resolve the same
 environment read-only — they
-compile against the candidate's catalog when it exists and never create
+compile against the candidate's catalogue when it exists and never create
 anything — and they fail where a run would: when the environment resolves to
-the generated catalog and the adapter cannot provision catalogs, the preview
+the generated catalogue and the adapter cannot provision catalogues, the preview
 fails closed rather than naming a target no run reaches. `ref delete main` is
 refused outright: `main` is every environment's default base, not a scratch
 branch.
@@ -85,29 +85,29 @@ PLAN → WRITE candidate branch → AUDIT (tests) → PUBLISH (promote)
 `apply --ref <candidate> --from <base>` provisions the candidate automatically:
 
 1. the Nessie branch is created from `--from` (default `main`) when missing;
-2. a branch-scoped Trino catalog is created dynamically (Trino cannot switch
-   the Nessie reference of an existing catalog at query time), pointing at the
+2. a branch-scoped Trino catalogue is created dynamically (Trino cannot switch
+   the Nessie reference of an existing catalogue at query time), pointing at the
    branch;
-3. models are compiled with that catalog as the physical target and applied
+3. models are compiled with that catalogue as the physical target and applied
    there. `main` is untouched until promotion.
 
-The provisioned catalog name defaults to `phlo_<sanitised ref>_<hash>` — the
+The provisioned catalogue name defaults to `phlo_<sanitised ref>_<hash>` — the
 readable ref plus 8 hex of its SHA-256, so punctuation-equivalent refs
-(`ci/pr-1`, `ci_pr_1`) can never collide on one physical catalog — and can be
+(`ci/pr-1`, `ci_pr_1`) can never collide on one physical catalogue — and can be
 overridden with `--catalog`; `--warehouse` sets the Iceberg warehouse (for
 example `local:///tmp/phlo-warehouse` or `s3://bucket/wh`). Because a
-catalog's bound Nessie ref cannot be read back over SQL and the generated
-name is a public convention anyone can mint, an existing catalog is never
-adopted on name alone: an `unverified` catalog is accepted only when a
-recorded artifact binds that catalog to this ref — an artifact that
-vetted the catalog before (recorded with the `catalog_owned_by_phlo`
+catalogue's bound Nessie ref cannot be read back over SQL and the generated
+name is a public convention anyone can mint, an existing catalogue is never
+adopted on name alone: an `unverified` catalogue is accepted only when a
+recorded artifact binds that catalogue to this ref — an artifact that
+vetted the catalogue before (recorded with the `catalog_owned_by_phlo`
 ownership flag; a pre-flag `unverified` record may itself have been
 adopted on the name alone and is not evidence), or an explicit
 `ref create --catalog` pin —
-and a catalog another candidate's evidence claims is refused outright.
+and a catalogue another candidate's evidence claims is refused outright.
 Refusal rolls back a just-created candidate branch so a failed
 provisioning attempt leaves no stray ref. The provisioning records `catalog_status` (`created`,
-`unverified`, `unmanaged`) so cleanup drops only catalogs Phlo provably
+`unverified`, `unmanaged`) so cleanup drops only catalogues phlo provably
 created. Provisioning is recorded as an immutable
 environment `EvidenceRecord` in the state store — the portable authority —
 and exported to `.phlo/transform/environment.json` (the workspace's
@@ -122,7 +122,7 @@ branch is deleted.
 
 Each record carries the commit the candidate was *provably* cut from as
 `created_from` — set when `ref create` or provisioning creates the branch,
-and preserved across later re-provisioning. A branch Phlo did not create has
+and preserved across later re-provisioning. A branch phlo did not create has
 unrecorded provenance unless earlier evidence captured it; `promote`
 refuses such candidates rather than treat today's target as their base.
 
@@ -155,7 +155,7 @@ phlo-transform diff --from ci/pr-1 --to main --full   # deep keyed diffs
 With no model argument, `diff` compares two references: every dataset known to
 the workspace or recorded in state is classified `added`, `removed`,
 `changed`, `unchanged` or `absent`, schema and nullability changes are listed
-per model, and row counts come from the catalogs. `--full` additionally runs
+per model, and row counts come from the catalogues. `--full` additionally runs
 keyed value diffs on changed models that declare keys. The report is
 persisted as a branch-diff `EvidenceRecord` in the state store — the
 portable audit authority `promote` reads — and exported to
@@ -250,7 +250,7 @@ environment records the evaluation consulted, captured at evaluation time,
 so a historical promotion names the exact audit rows that authorised it —
 no "latest evidence" lookup after the merge can redefine what the decision
 rested on. Records written before evidence ids existed simply carry none.
-With `--cleanup`, the candidate branch and its catalog are removed after a
+With `--cleanup`, the candidate branch and its catalogue are removed after a
 successful merge only; a cleanup failure is reported and fails the command
 (the promotion record already persisted still shows the merge succeeded).
 
@@ -270,9 +270,9 @@ keyed by model and environment.
 
 ## Limitations
 
-- Trino's Nessie Iceberg catalog does not support views; candidate environments
+- Trino's Nessie Iceberg catalogue does not support views; candidate environments
   therefore support table and incremental models, and view models must use a
-  different catalog type.
+  different catalogue type.
 - Iceberg snapshot ids are used for source state and as the branch diff's
   physical version signal when no state record exists, but are not recorded in
   the promotion record itself.

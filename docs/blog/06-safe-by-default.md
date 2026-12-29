@@ -6,7 +6,7 @@ Shipping it safely is a different problem.
 
 A model can compile. Its SQL can execute. Its tests can pass. And it can still be the wrong thing to publish to production.
 
-Phlo Transform's lakehouse workflow is built around a simple rule:
+phlo-transform's lakehouse workflow is built around a simple rule:
 
 > **Do not test a proposed production change by writing it directly into production.**
 
@@ -22,7 +22,7 @@ AUDIT      inspect and test what was actually built
 PUBLISH    move the audited state into the target
 ```
 
-This is Write-Audit-Publish, or WAP.
+This is write-audit-publish, or WAP.
 
 ## First: what are Iceberg and Nessie doing here?
 
@@ -40,9 +40,9 @@ main ────── A ────── B
 
 A branch is a separate reference to lakehouse state. Writes on the candidate can advance that candidate without advancing `main`.
 
-Phlo Transform uses that primitive as the isolation boundary for production changes.
+phlo-transform uses that primitive as the isolation boundary for production changes.
 
-## What is an environment in Phlo Transform?
+## What is an environment in phlo-transform?
 
 An **environment** is the logical execution context for a run.
 
@@ -54,9 +54,9 @@ ci/pr-42
 release/2026-09
 ```
 
-But a SQL engine such as Trino also needs a physical catalog configuration telling it which Nessie reference to use.
+But a SQL engine such as Trino also needs a physical catalogue configuration telling it which Nessie reference to use.
 
-So Phlo Transform keeps two concepts separate:
+So phlo-transform keeps two concepts separate:
 
 ```text
 logical environment/reference
@@ -65,15 +65,15 @@ logical environment/reference
 physical catalog binding
 ```
 
-For a candidate, Phlo Transform can provision a branch-scoped catalog such as:
+For a candidate, phlo-transform can provision a branch-scoped catalogue such as:
 
 ```text
 phlo_ci_pr_42_<hash>
 ```
 
-The hash prevents references that normalise to similar names from accidentally sharing a physical catalog.
+The hash prevents references that normalise to similar names from accidentally sharing a physical catalogue.
 
-That catalog points Trino/Iceberg at the candidate reference.
+That catalogue points Trino/Iceberg at the candidate reference.
 
 ## Creating a candidate
 
@@ -89,11 +89,11 @@ Then:
 phlo-transform run --ref ci/pr-42
 ```
 
-The environment resolver makes sure the candidate reference and its physical catalog binding are coherent.
+The environment resolver makes sure the candidate reference and its physical catalogue binding are coherent.
 
-If the candidate catalog is created by Phlo Transform, ownership is recorded. If the catalog already exists but cannot be proven to belong to this candidate, Phlo Transform fails closed rather than adopting a possibly foreign resource.
+If the candidate catalogue is created by phlo-transform, ownership is recorded. If the catalogue already exists but cannot be proven to belong to this candidate, phlo-transform fails closed rather than adopting a possibly foreign resource.
 
-This ownership detail matters later when cleanup decides whether a catalog is safe to drop.
+This ownership detail matters later when cleanup decides whether a catalogue is safe to drop.
 
 ## A branch starts by inheriting the base
 
@@ -158,7 +158,7 @@ These are different gates because they protect against different failure modes.
 
 A diff should not download an entire table into the CLI merely to compare it.
 
-Phlo Transform asks the warehouse to calculate the comparison.
+phlo-transform asks the warehouse to calculate the comparison.
 
 For a keyed model, row identity allows a `FULL OUTER JOIN` style comparison that can classify rows as:
 
@@ -214,7 +214,7 @@ If the reference moves, the old evidence becomes stale.
 
 ## Audit evidence is portable state
 
-Early versions of Phlo Transform used workspace JSON artifacts as the primary audit record.
+Early versions of phlo-transform used workspace JSON artifacts as the primary audit record.
 
 That is not enough for real CI.
 
@@ -275,7 +275,7 @@ If promotion first evaluates evidence record `e1`, then later performs a new “
 
 The promotion record would then claim the wrong evidence authorised the decision.
 
-Phlo Transform avoids that race by carrying the selected evidence ID *with the evidence read itself*.
+phlo-transform avoids that race by carrying the selected evidence ID *with the evidence read itself*.
 
 A promotion record can therefore contain exact IDs for the records consulted:
 
@@ -340,14 +340,14 @@ That makes promotion a queryable event rather than an ephemeral terminal message
 After a candidate is merged or abandoned, cleanup may remove:
 
 - the Nessie branch;
-- the Phlo Transform-owned candidate catalog;
+- the phlo-transform-owned candidate catalogue;
 - the environment binding evidence.
 
-But Phlo Transform only drops a physical catalog when recorded evidence says Phlo Transform owns it.
+But phlo-transform only drops a physical catalogue when recorded evidence says phlo-transform owns it.
 
-An unproven catalog is left alone.
+An unproven catalogue is left alone.
 
-This sounds conservative because it is. Resource cleanup must not become a mechanism for deleting somebody else's catalog.
+This sounds conservative because it is. Resource cleanup must not become a mechanism for deleting somebody else's catalogue.
 
 The same cleanup path is used by explicit ref deletion:
 
@@ -398,10 +398,10 @@ The difference is that **evidence precedes publication**.
 
 v0.1 is intentionally conservative.
 
-- Nessie-backed Iceberg catalogs do not support views, so Nessie-targeted projects materialise those outputs as tables.
+- Nessie-backed Iceberg catalogues do not support views, so Nessie-targeted projects materialise those outputs as tables.
 - Shared Postgres state currently uses `NoTls`, so it belongs on trusted networks.
 - A candidate that does not physically inherit a reusable output cannot magically cache it; it builds.
-- If strong physical identity cannot be proven, Phlo Transform rebuilds rather than assuming reuse is safe.
+- If strong physical identity cannot be proven, phlo-transform rebuilds rather than assuming reuse is safe.
 
 Those limits all follow the same rule:
 

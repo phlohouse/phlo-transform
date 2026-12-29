@@ -1,7 +1,7 @@
-# Phlo integration
+# phlo integration
 
-Phlo consumes this engine through the `phlo-transform` Python package in the
-[Phlo monorepo](https://github.com/phlohouse/phlo/tree/main/packages/phlo-transform).
+phlo consumes this engine through the `phlo-transform` Python package in the
+[phlo monorepo](https://github.com/phlohouse/phlo/tree/main/packages/phlo-transform).
 The package is an adapter, not a second compiler: every semantic answer comes
 from this CLI's JSON reports.
 
@@ -34,9 +34,9 @@ which stops every run.
 These fields are treated as a machine-facing API. Additive fields are safe;
 renames or removals need a coordinated adapter change.
 
-## Mapping to Phlo assets
+## Mapping to phlo assets
 
-- One compiled model becomes one Phlo asset. The default key is the last
+- One compiled model becomes one phlo asset. The default key is the last
   dotted name segment (`analytics.stg_orders` becomes `stg_orders`), which
   matches a dbt model name so a migrated project keeps its asset keys.
   `PHLO_TRANSFORM_ASSET_KEY=logical` keeps the namespace prefix.
@@ -61,17 +61,17 @@ renames or removals need a coordinated adapter change.
   or test becomes a failed asset run, never a silent skip.
 
 ```toml
-# phlo.toml - ignored by the engine, read by the Phlo provider
+# phlo.toml - ignored by the engine, read by the phlo provider
 [phlo_transform.sources]
 "raw.orders" = "sling_orders"
 ```
 
 ## Orchestrated execution
 
-The adapter resolves the Phlo query engine and passes `--adapter trino`, the
-endpoint and catalog, and `--trino-catalog`. A non-main runtime ref is
-provisioned through Phlo's `RefQueryCatalogManager` and passed as
-`--catalog` with `--environment <ref>`, so writes land in the ref's catalog
+The adapter resolves the phlo query engine and passes `--adapter trino`, the
+endpoint and catalogue, and `--trino-catalog`. A non-main runtime ref is
+provisioned through phlo's `RefQueryCatalogManager` and passed as
+`--catalog` with `--environment <ref>`, so writes land in the ref's catalogue
 rather than `main`.
 
 Without orchestration the adapter does not guess: the CLI's own adapter
@@ -88,7 +88,7 @@ released engine safe to upgrade.
 Every commit on `main` publishes the engine binary as a scratch image,
 `ghcr.io/phlohouse/phlo-transform-engine:<full commit SHA>`, for linux/amd64,
 linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64. The Linux binaries
-are built on manylinux_2_28, so they run on any glibc 2.28+ base. Phlo pins one
+are built on manylinux_2_28, so they run on any glibc 2.28+ base. phlo pins one
 commit and its image digest. Its service images copy `/phlo-transform` from that
 image, and `phlo transform install` downloads the binary for the machine it runs
 on (`phlo-transform.exe` on Windows), so neither spends 15 to 20 minutes on a

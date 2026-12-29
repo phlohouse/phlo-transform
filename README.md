@@ -1,6 +1,6 @@
-# Phlo Transform
+# phlo-transform
 
-Phlo Transform is a workspace-native SQL transformation compiler and execution engine written in Rust.
+phlo-transform is a workspace-native SQL transformation compiler and execution engine written in Rust.
 
 It is intentionally not a dbt compatibility project. The goal is a smaller, more predictable SQL build system that treats the repository as one workspace, understands SQL structurally, and makes planning, state, lineage, testing, diffing and safe promotion first-class concepts.
 
@@ -53,7 +53,7 @@ the `CLEAN`/`REVIEW`/`UNSUPPORTED` classification, and the report format.
 
 ## Status
 
-Phlo Transform is an early release (v0.1). The end-to-end workflow —
+phlo-transform is an early release (v0.1). The end-to-end workflow —
 compile, plan, run, test, content-addressed state, lineage, contracts,
 diffs, Nessie branch environments and audited promotion, the daemon API and
 dbt translation — is implemented and exercised against live
@@ -140,7 +140,7 @@ runs a disposable container and is executed explicitly in CI.
 ## Documentation
 
 - [Full specification](SPEC.md)
-- [Blog series: what Phlo Transform is, from first principles](docs/blog/README.md)
+- [Blog series: what phlo-transform is, from first principles](docs/blog/README.md)
 - [Implementation roadmap](docs/roadmap/README.md)
 - [v0.1 release notes](docs/v0.1-release-notes.md) and the [final release review](docs/v0.1-final-review.md)
 - [Compiler architecture](docs/architecture.md)
@@ -153,5 +153,5 @@ runs a disposable container and is executed explicitly in CI.
 - [Nessie and WAP](docs/wap.md)
 - [Native data diff](docs/diff.md)
 - [Domain integration](docs/domains.md)
-- [Phlo integration](docs/phlo-integration.md)
+- [phlo integration](docs/phlo-integration.md)
 - [Daemon and agent APIs](docs/daemon.md)

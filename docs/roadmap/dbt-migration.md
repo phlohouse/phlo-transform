@@ -7,14 +7,14 @@
 
 ## Objective
 
-Provide a one-way migration tool that analyses an existing dbt project and emits the simplest equivalent native Phlo Transform project.
+Provide a one-way migration tool that analyses an existing dbt project and emits the simplest equivalent native phlo-transform project.
 
-This is a migration frontend, not a dbt compatibility runtime. Phlo Transform must not carry dbt's Jinja, macro, adapter-dispatch or configuration semantics into the core engine merely to make imported projects run.
+This is a migration frontend, not a dbt compatibility runtime. phlo-transform must not carry dbt's Jinja, macro, adapter-dispatch or configuration semantics into the core engine merely to make imported projects run.
 
 The architectural goal is:
 
 ```text
-                   native Phlo SQL
+                   native phlo SQL
                          │
                          ▼
                     ┌─────────┐
@@ -24,15 +24,15 @@ The architectural goal is:
  dbt project ── dbt frontend ─┤
                          │
                          ▼
-                Phlo semantic model
+                phlo semantic model
                          │
               ┌──────────┴──────────┐
               ▼                     ▼
            compile               emit native
-                                  Phlo project
+                                  phlo project
 ```
 
-The compiler and execution engine operate only on the Phlo semantic model. dbt-specific parsing and migration logic remains isolated in the importer/translator.
+The compiler and execution engine operate only on the phlo semantic model. dbt-specific parsing and migration logic remains isolated in the importer/translator.
 
 ## Delivery relationship
 
@@ -69,7 +69,7 @@ The default must be non-destructive. Existing files are never overwritten withou
 
 Translate **semantics**, not syntax.
 
-Do not mechanically turn dbt Jinja into equivalent Phlo Jinja when the underlying intent can be represented by a native Phlo concept.
+Do not mechanically turn dbt Jinja into equivalent phlo Jinja when the underlying intent can be represented by a native phlo concept.
 
 Example dbt model configuration:
 
@@ -120,7 +120,7 @@ The translator must honour dbt-configured source/model directories rather than a
 
 ### SQL models
 
-Convert standard SQL models to Phlo SQL models.
+Convert standard SQL models to phlo SQL models.
 
 Preserve SQL that is already portable. Resolve dbt-specific constructs before emission where possible.
 
@@ -132,13 +132,13 @@ Convert:
 {{ ref('stg_samples') }}
 ```
 
-into the resolved native Phlo model relation where resolution is deterministic:
+into the resolved native phlo model relation where resolution is deterministic:
 
 ```sql
 staging.stg_samples
 ```
 
-For two-argument/versioned/project references, resolve the actual dbt graph target before emitting a Phlo identifier.
+For two-argument/versioned/project references, resolve the actual dbt graph target before emitting a phlo identifier.
 
 The translator must not replace `ref()` using string search alone. Resolution must use the parsed dbt project graph/context.
 
@@ -158,14 +158,14 @@ Where dbt's logical source name differs from its physical catalog/schema/table n
 
 Translate common materialisations:
 
-| dbt | Phlo Transform |
+| dbt | phlo-transform |
 |---|---|
 | `view` | `@view` or inherited default |
 | `table` | `@table` |
 | `incremental` | native `@incremental ...` strategy |
 | `ephemeral` | inline/CTE conversion if semantically safe; otherwise review |
 
-Do not emit directives when the target behaviour equals the inherited Phlo default.
+Do not emit directives when the target behaviour equals the inherited phlo default.
 
 ### Incremental models
 
@@ -200,11 +200,11 @@ Translate common generic tests:
 
 Prefer inferred/native contracts over separate generated test definitions.
 
-Singular SQL tests should normally become Phlo SQL tests that return violating rows.
+Singular SQL tests should normally become phlo SQL tests that return violating rows.
 
 ### Sources
 
-Source declarations should be reduced to metadata only where Phlo can infer the source relation from SQL/catalogue state.
+Source declarations should be reduced to metadata only where phlo can infer the source relation from SQL/catalogue state.
 
 Preserve useful metadata such as:
 
@@ -220,17 +220,17 @@ Do not emit declarations solely to prove that a source exists.
 
 Translate model tags and useful ownership/documentation metadata.
 
-Avoid carrying dbt metadata that has no Phlo behaviour or useful documentation purpose.
+Avoid carrying dbt metadata that has no phlo behaviour or useful documentation purpose.
 
 ### Folder/project configuration
 
-Translate `dbt_project.yml` model hierarchy into the smallest equivalent Phlo workspace/root/folder configuration.
+Translate `dbt_project.yml` model hierarchy into the smallest equivalent phlo workspace/root/folder configuration.
 
 The translator should actively collapse redundant inherited dbt configuration.
 
 Example:
 
-If every staging model inherits `materialized: view` and `view` is already the Phlo default, emit no staging materialisation config.
+If every staging model inherits `materialized: view` and `view` is already the phlo default, emit no staging materialisation config.
 
 ## Translation classification
 
@@ -238,7 +238,7 @@ Every dbt resource must receive one of three statuses:
 
 ### CLEAN
 
-The translator can prove an equivalent native Phlo representation.
+The translator can prove an equivalent native phlo representation.
 
 ### REVIEW
 
@@ -246,7 +246,7 @@ A useful translation can be generated, but semantic equivalence cannot be proven
 
 ### UNSUPPORTED
 
-The resource depends on behaviour Phlo intentionally does not implement or cannot safely translate.
+The resource depends on behaviour phlo intentionally does not implement or cannot safely translate.
 
 The tool must never silently classify uncertain behaviour as CLEAN.
 
@@ -302,7 +302,7 @@ It should include:
 
 - source dbt resource ID;
 - original file/path;
-- emitted Phlo model ID;
+- emitted phlo model ID;
 - emitted path;
 - classification;
 - transformations applied;
@@ -341,7 +341,7 @@ This is the primary boundary of the feature.
 - macros with side effects;
 - dynamic dependency generation that cannot be resolved statically.
 
-The translator may inspect/execute dbt parsing logic in a sandboxed migration context if later required, but generated Phlo projects must not depend on a dbt runtime.
+The translator may inspect/execute dbt parsing logic in a sandboxed migration context if later required, but generated phlo projects must not depend on a dbt runtime.
 
 ## Packages
 
@@ -351,7 +351,7 @@ Do not blindly reproduce package dependencies.
 
 For each used package macro:
 
-1. recognise known patterns with native Phlo/SQL equivalents;
+1. recognise known patterns with native phlo/SQL equivalents;
 2. inline/translate simple SQL functionality where safe;
 3. mark remaining usages REVIEW or UNSUPPORTED.
 
@@ -364,19 +364,19 @@ Initial handling:
 - recognise dbt seed resources;
 - preserve CSV files where useful;
 - emit a migration recommendation or native source/static-data representation;
-- classify CLEAN only after Phlo defines a stable native seed/static-data concept.
+- classify CLEAN only after phlo defines a stable native seed/static-data concept.
 
 Do not invent a permanent seed abstraction solely for dbt compatibility.
 
 ## Snapshots
 
-Snapshots should initially be classified REVIEW/UNSUPPORTED unless their behaviour maps cleanly to a native Phlo historical/versioned-data concept.
+Snapshots should initially be classified REVIEW/UNSUPPORTED unless their behaviour maps cleanly to a native phlo historical/versioned-data concept.
 
 Do not implement dbt snapshot semantics inside the translator simply to raise migration coverage.
 
 ## Profiles and targets
 
-`profiles.yml` should not be translated directly into a dbt-style Phlo profile system.
+`profiles.yml` should not be translated directly into a dbt-style phlo profile system.
 
 Use it only to help identify:
 
@@ -385,13 +385,13 @@ Use it only to help identify:
 - schema conventions;
 - environment names.
 
-Emit native Phlo target/environment configuration instead.
+Emit native phlo target/environment configuration instead.
 
 Credentials must never be copied into generated files unless an explicit secure migration mechanism is designed later.
 
 ## Multi-project / multi-folder migration
 
-Migration should take advantage of Phlo's workspace model rather than recreating multiple isolated dbt projects.
+Migration should take advantage of phlo's workspace model rather than recreating multiple isolated dbt projects.
 
 Where appropriate, several dbt projects may be translated into a single workspace containing roots such as:
 
@@ -454,7 +454,7 @@ macro: incremental_where
 Detected behaviour:
   adapter-specific predicate generation
 
-Suggested Phlo representation:
+Suggested phlo representation:
   consider `@incremental window=updated_at`
 
 No file was silently converted as equivalent.
@@ -500,7 +500,7 @@ struct ImportedProject {
 }
 ```
 
-A lowering step converts importer output into the same semantic model used by native Phlo discovery/parsing where possible.
+A lowering step converts importer output into the same semantic model used by native phlo discovery/parsing where possible.
 
 Do not contaminate core model types with dbt-specific fields.
 
@@ -525,11 +525,11 @@ Maintain representative dbt fixture projects covering:
 
 ### Golden output
 
-Use snapshot/golden tests to verify generated native Phlo projects and migration reports.
+Use snapshot/golden tests to verify generated native phlo projects and migration reports.
 
 ### Semantic verification
 
-Where possible, run equivalent dbt and translated Phlo models against the same DuckDB/Trino fixture data and compare outputs.
+Where possible, run equivalent dbt and translated phlo models against the same DuckDB/Trino fixture data and compare outputs.
 
 This should become the strongest CLEAN classification test: claimed automatic conversions should produce equivalent results on representative fixtures.
 
@@ -539,7 +539,7 @@ The first useful release is complete when:
 
 1. a standard dbt project can be analysed without modifying it;
 2. dbt models, sources, refs, standard materialisations and common tests are discovered correctly;
-3. simple `ref()` and `source()` usage is emitted as native Phlo relations;
+3. simple `ref()` and `source()` usage is emitted as native phlo relations;
 4. redundant dbt configuration is omitted from output;
 5. table/view models translate cleanly;
 6. basic incremental + unique-key models translate to native incremental semantics;
@@ -547,7 +547,7 @@ The first useful release is complete when:
 8. every resource is classified CLEAN, REVIEW or UNSUPPORTED;
 9. unsupported macros/Jinja are never silently treated as equivalent;
 10. `--check --json` exposes a complete structured migration report;
-11. `--write` emits a valid Phlo workspace that passes `phlo transform check` for CLEAN fixtures;
+11. `--write` emits a valid phlo workspace that passes `phlo transform check` for CLEAN fixtures;
 12. translation is deterministic and covered by integration/golden tests.
 
 ## Later opportunities
@@ -569,7 +569,7 @@ These are opportunities, not roadmap commitments.
 - reproducing dbt's adapter-dispatch system;
 - guaranteeing automatic conversion of arbitrary custom dbt projects;
 - preserving every dbt configuration file or directory structure;
-- maximising reported migration percentage at the cost of native Phlo simplicity.
+- maximising reported migration percentage at the cost of native phlo simplicity.
 
 ## Design rule
 
@@ -577,8 +577,8 @@ When translation encounters a dbt feature, ask:
 
 > What behaviour is the project trying to express?
 
-Translate that behaviour into the smallest native Phlo representation.
+Translate that behaviour into the smallest native phlo representation.
 
 Do not ask:
 
-> How do we reproduce this dbt feature inside Phlo?
+> How do we reproduce this dbt feature inside phlo?

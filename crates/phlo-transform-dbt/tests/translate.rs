@@ -445,7 +445,7 @@ fn static_eval_lowering() {
     );
 
     // `boolean_var('missing_flag', false)` → `enabled = false` → the model
-    // is disabled; Phlo has no disabled state.
+    // is disabled; phlo has no disabled state.
     let disabled = outcome("disabled_model");
     assert_eq!(disabled.classification, Classification::Unsupported);
     assert!(

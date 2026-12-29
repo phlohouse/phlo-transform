@@ -85,25 +85,25 @@ environment runs and reads inside it consistently. When the daemon was
 launched with `--nessie-endpoint`, a
 `run`/`resume`/`retry_failed` against an environment other than the base
 ref runs the full provisioning step the CLI runs: the Nessie branch is
-created (or reused), a branch-scoped Iceberg catalog is provisioned, and
-the workspace is recompiled retargeted at that catalog before planning —
+created (or reused), a branch-scoped Iceberg catalogue is provisioned, and
+the workspace is recompiled retargeted at that catalogue before planning —
 the run physically writes to the environment it claims, and a passed run
 binds to the environment's **post-run** Nessie head. The provisioning
 evidence is persisted in the state store (exported to
 `environment_<ref>.json`) so `promote` can audit cut-from provenance.
 
-The provisioned catalog is named `phlo_<sanitised-ref>_<hash>` — the
+The provisioned catalogue is named `phlo_<sanitised-ref>_<hash>` — the
 readable ref plus 8 hex of the ref's SHA-256 — so refs that fold to the
 same readable name (`ci/pr-1`, `ci_pr_1`, `ci-pr-1`) can never share one
-physical catalog. An existing catalog is never adopted on name alone:
-Trino cannot read a catalog's configured Nessie ref back over SQL, and the
+physical catalogue. An existing catalogue is never adopted on name alone:
+Trino cannot read a catalogue's configured Nessie ref back over SQL, and the
 generated name is a public convention anyone can mint, so the engine
-records how each catalog was established (`created` / `unverified` /
-`unmanaged`) and accepts a pre-existing catalog only on a recorded
-environment-evidence binding for that exact ref and catalog — a record
-that vetted the catalog before (recorded with the
+records how each catalogue was established (`created` / `unverified` /
+`unmanaged`) and accepts a pre-existing catalogue only on a recorded
+environment-evidence binding for that exact ref and catalogue — a record
+that vetted the catalogue before (recorded with the
 `catalog_owned_by_phlo` ownership flag; a pre-flag `unverified` record
-cannot vouch), or an explicit `ref create --catalog` pin. An unverifiable foreign catalog, or one
+cannot vouch), or an explicit `ref create --catalog` pin. An unverifiable foreign catalogue, or one
 another candidate already claims, fails the operation rather than write
 into it.
 
@@ -113,15 +113,15 @@ But once Nessie is configured a named environment claims branch semantics:
 a non-base environment it cannot provision fails with `API007` rather
 than execute on the default target and bind its evidence to a head it did
 not produce — no adapter, no catalog-facing `nessie_uri`, or an adapter
-without catalog provisioning (`supports_catalog_provisioning`) when the
-environment would resolve to the generated catalog. Read-only
+without catalogue provisioning (`supports_catalog_provisioning`) when the
+environment would resolve to the generated catalogue. Read-only
 `plan`/`test` resolution applies the same check, so a preview never names
-a target a run would refuse; an explicit or recorded catalog pin is the
+a target a run would refuse; an explicit or recorded catalogue pin is the
 escape hatch. Running against the base ref itself (`environment == base`)
 is not a candidate and uses the compiled default target.
 
 `GET /v1/plan?environment=` resolves through the *same* environment
-resolution — in read-only mode: the physical catalog is computed (override
+resolution — in read-only mode: the physical catalogue is computed (override
 → recorded binding → generated name) and the workspace recompiled against
 it, but no branch is created and no evidence is written. A previewed
 `plan(environment=X)` therefore names exactly the targets a later
@@ -285,7 +285,7 @@ the CLI before they reach the daemon.
   (selection blast radius).
 - Environment isolation e2e (ignored; CI): a `run` op against
   `environment: ci/pr-1` over real Nessie + Trino provisions the branch and
-  its hash-suffixed `phlo_ci_pr_1_<hash>` catalog, writes the candidate
+  its hash-suffixed `phlo_ci_pr_1_<hash>` catalogue, writes the candidate
   value there, leaves `main` byte-identical, binds the stored run to the
   candidate's post-run head, and proves `plan(environment)` previews the
   exact target the run executes.

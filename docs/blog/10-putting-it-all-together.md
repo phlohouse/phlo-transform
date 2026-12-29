@@ -1,10 +1,10 @@
-# 10. Putting Phlo Transform together
+# 10. Putting phlo-transform together
 
 The earlier posts each isolated one idea: SQL compilation, the workspace graph, state, incrementals, WAP, migration, execution and the daemon.
 
 This final post connects them into one end-to-end model.
 
-The simplest way to understand Phlo Transform is to follow one transformation from a blank directory to an audited production promotion.
+The simplest way to understand phlo-transform is to follow one transformation from a blank directory to an audited production promotion.
 
 ## The system in one diagram
 
@@ -174,7 +174,7 @@ Git answers:
 
 > Which definitions changed?
 
-Phlo Transform's compiler/state system answers:
+phlo-transform's compiler/state system answers:
 
 > Given those definitions and current physical evidence, what actually needs work?
 
@@ -190,7 +190,7 @@ Iceberg    analytical table format
 Nessie     versioned catalog/reference layer
 ```
 
-Phlo Transform's Trino adapter talks to Trino's HTTP protocol directly.
+phlo-transform's Trino adapter talks to Trino's HTTP protocol directly.
 
 The workspace still contains ordinary SQL. The adapter changes physical execution, not the semantic programming model.
 
@@ -216,7 +216,7 @@ Then:
 phlo-transform run --ref ci/pr-42
 ```
 
-Phlo Transform resolves the candidate's Nessie branch and branch-scoped catalog, recompiles the workspace against that physical target, and plans the candidate.
+phlo-transform resolves the candidate's Nessie branch and branch-scoped catalogue, recompiles the workspace against that physical target, and plans the candidate.
 
 Unchanged inherited tables can be `CACHED` when the candidate target reports the same verified Iceberg output identity recorded on the base.
 
@@ -235,9 +235,9 @@ physical slot:       analytics.assay__results
 adapter:             trino
 ```
 
-The candidate wants the same semantic version `V` in the same content slot but through its own catalog.
+The candidate wants the same semantic version `V` in the same content slot but through its own catalogue.
 
-Phlo Transform checks the candidate target live.
+phlo-transform checks the candidate target live.
 
 If it also reports:
 
@@ -293,7 +293,7 @@ Schema/contract changes are evaluated separately because a dataset can keep simi
 
 A local JSON file is useful for a developer but insufficient for a multi-stage delivery pipeline.
 
-Phlo Transform persists environment, branch-diff and lineage-diff evidence into the configured state backend.
+phlo-transform persists environment, branch-diff and lineage-diff evidence into the configured state backend.
 
 With Postgres:
 
@@ -357,13 +357,13 @@ That last point closes a subtle concurrency gap: the record does not perform a l
 
 Promotion history is therefore an audit trail of the actual decision.
 
-## Step 13: clean up only what Phlo Transform can prove it owns
+## Step 13: clean up only what phlo-transform can prove it owns
 
-Candidate cleanup may remove the branch and its branch-scoped catalog.
+Candidate cleanup may remove the branch and its branch-scoped catalogue.
 
-The catalog is dropped only when ownership is recorded.
+The catalogue is dropped only when ownership is recorded.
 
-If Phlo Transform cannot prove that a catalog belongs to the candidate, it leaves the catalog alone.
+If phlo-transform cannot prove that a catalogue belongs to the candidate, it leaves the catalogue alone.
 
 This is the same fail-closed philosophy used throughout the system.
 
@@ -424,7 +424,7 @@ phlo-transform-daemon       machine API
 phlo-transform-cli          user-facing binary
 ```
 
-The compiler core does not need to know how to provision a Nessie catalog or execute a Trino query.
+The compiler core does not need to know how to provision a Nessie catalogue or execute a Trino query.
 
 The adapter does not decide which model should rebuild.
 
@@ -434,7 +434,7 @@ Those boundaries are as important as the features themselves.
 
 ## What v0.1 can honestly claim
 
-Phlo Transform v0.1 has been exercised as more than a compiler prototype.
+phlo-transform v0.1 has been exercised as more than a compiler prototype.
 
 The release validation includes:
 
@@ -466,11 +466,11 @@ The Postgres state client currently uses `NoTls`, so shared state belongs on tru
 
 ### Nessie views
 
-The Nessie-backed Iceberg catalog path cannot store views, so those projects materialise such outputs as tables.
+The Nessie-backed Iceberg catalogue path cannot store views, so those projects materialise such outputs as tables.
 
 ### No generic cross-engine cache
 
-Cache reuse solves the verified Phlo Transform/Iceberg/Nessie case. It is not a claim that arbitrary outputs from different engines can be reused interchangeably.
+Cache reuse solves the verified phlo-transform/Iceberg/Nessie case. It is not a claim that arbitrary outputs from different engines can be reused interchangeably.
 
 ### Dynamic dbt/Jinja semantics
 
@@ -502,9 +502,9 @@ Candidates are built in isolation and promotion is bound to exact run/diff/linea
 
 ### Fail closed
 
-When provenance, ownership, identity or compatibility cannot be established, Phlo Transform rebuilds, rejects or leaves resources alone rather than making an optimistic correctness claim.
+When provenance, ownership, identity or compatibility cannot be established, phlo-transform rebuilds, rejects or leaves resources alone rather than making an optimistic correctness claim.
 
-That is the core of Phlo Transform.
+That is the core of phlo-transform.
 
 It is not “SQL with fewer braces” and it is not merely “dbt rewritten in Rust”.
 

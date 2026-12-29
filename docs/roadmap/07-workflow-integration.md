@@ -2,11 +2,11 @@
 
 ## Objective
 
-Integrate transformation DAGs into the wider Phlo workflow graph so data lineage and operational workflow lineage become one coherent model.
+Integrate transformation DAGs into the wider phlo workflow graph so data lineage and operational workflow lineage become one coherent model.
 
 A workflow should be able to own a local `transforms/` tree without manually enumerating every SQL model as an orchestration step.
 
-At the end of this phase, Phlo should understand relationships such as:
+At the end of this phase, phlo should understand relationships such as:
 
 ```text
 instrument/file
@@ -26,7 +26,7 @@ rather than maintaining separate workflow and transformation graphs.
 
 ## Design principles
 
-1. Transform DAG remains owned by Phlo Transform.
+1. Transform DAG remains owned by phlo-transform.
 2. Workflow engine consumes the compiled graph through a stable interface.
 3. Do not duplicate model scheduling logic in the workflow engine.
 4. Workflow-local transform roots are first-class but remain part of the workspace-wide graph.
@@ -79,7 +79,7 @@ assay_ingest.marts.assay_results
 publish
 ```
 
-The exact workflow syntax belongs to Phlo workflow design, not this engine. Phlo Transform must expose enough graph metadata to make this possible.
+The exact workflow syntax belongs to phlo workflow design, not this engine. phlo-transform must expose enough graph metadata to make this possible.
 
 ## Integration API
 
@@ -126,7 +126,7 @@ enum WorkspaceNodeKind {
 }
 ```
 
-This may live in the wider Phlo core rather than phlo-transform; avoid coupling transform internals unnecessarily.
+This may live in the wider phlo core rather than phlo-transform; avoid coupling transform internals unnecessarily.
 
 ## Cross-workflow dependencies
 
@@ -248,7 +248,7 @@ quality gate
 publish task
 ```
 
-For WAP-enabled execution, publication should normally remain Phlo Transform's `promote` operation rather than an arbitrary workflow SQL step.
+For WAP-enabled execution, publication should normally remain phlo-transform's `promote` operation rather than an arbitrary workflow SQL step.
 
 ## Unified lineage
 
@@ -276,7 +276,7 @@ Column lineage remains available within transform-model segments.
 
 ## Impact analysis beyond transforms
 
-Extend `impact` consumers so a model/column can report wider workflow context when the Phlo host provides it.
+Extend `impact` consumers so a model/column can report wider workflow context when the phlo host provides it.
 
 Example:
 
@@ -293,7 +293,7 @@ Outputs:
   assay-results API
 ```
 
-The transform engine should accept/register external consumer nodes through a stable host integration interface rather than hard-code every Phlo feature.
+The transform engine should accept/register external consumer nodes through a stable host integration interface rather than hard-code every phlo feature.
 
 ## Run correlation
 
@@ -310,7 +310,7 @@ This enables one audit trail across ingestion, transformation, quality gates and
 
 ## UI implications
 
-The wider Phlo UI should be able to render a transform group collapsed:
+The wider phlo UI should be able to render a transform group collapsed:
 
 ```text
 [ Transform: assay_ingest ]
@@ -318,7 +318,7 @@ The wider Phlo UI should be able to render a transform group collapsed:
 
 or expanded into model nodes.
 
-Phlo Transform should expose graph metadata, not implement the UI itself.
+phlo-transform should expose graph metadata, not implement the UI itself.
 
 ## Testing
 
@@ -349,7 +349,7 @@ Phase 7 is complete when:
 
 1. workflow-local `transforms/` roots are exposed as owned transform groups;
 2. the workflow engine can invoke a transform group through a stable library/API boundary;
-3. transform models remain scheduled by Phlo Transform, not duplicated in workflow scheduling code;
+3. transform models remain scheduled by phlo-transform, not duplicated in workflow scheduling code;
 4. transform model nodes can be merged into a wider typed workspace graph;
 5. cross-workflow SQL dependencies appear correctly in unified lineage;
 6. transform tests/WAP status can gate downstream workflow continuation;
@@ -381,7 +381,7 @@ Implemented:
   (rendered by the CLI `impact` command);
 - tests for ownership, policy and consumers.
 
-Missing: the wider Phlo workflow graph and tasks (there is no workflow engine or
+Missing: the wider phlo workflow graph and tasks (there is no workflow engine or
 `workflow.toml` parsing in this repository); a dedicated transform-group
 invocation API (callers use `Planner`/`Runner` directly); a quality-gate
 continuation API for downstream workflow tasks; `workflow_run_id` correlation

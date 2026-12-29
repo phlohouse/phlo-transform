@@ -1,4 +1,4 @@
-//! Write-Audit-Publish promotion.
+//! Write-audit-publish promotion.
 //!
 //! A candidate environment (a Nessie branch) is written and audited, then
 //! promoted to a target reference. Promotion validates quality gates and

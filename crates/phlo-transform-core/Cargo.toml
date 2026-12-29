@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-core"
-description = "Semantic model, discovery, resolution and DAG compilation for Phlo Transform."
+description = "Semantic model, discovery, resolution and DAG compilation for phlo-transform."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

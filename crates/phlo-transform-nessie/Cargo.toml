@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-nessie"
-description = "Nessie reference management for Phlo Transform environments."
+description = "Nessie reference management for phlo-transform environments."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

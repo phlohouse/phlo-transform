@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-duckdb"
-description = "Embedded DuckDB adapter for Phlo Transform — the local execution path."
+description = "Embedded DuckDB adapter for phlo-transform — the local execution path."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

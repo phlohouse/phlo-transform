@@ -1,7 +1,7 @@
 //! The semantic model produced by frontends and consumed by the compiler.
 //!
 //! This is the frontend-agnostic boundary described in the compiler-spike
-//! roadmap. The native Phlo filesystem frontend lives in [`crate::discovery`]
+//! roadmap. The native phlo filesystem frontend lives in [`crate::discovery`]
 //! and produces these types; future frontends (for example a dbt importer)
 //! lower into the same representation. No source-system-specific concepts
 //! (dbt, Jinja, YAML) appear here.
@@ -96,7 +96,7 @@ impl ModelOrigin {
 /// The frontend that produced a model. Not source-system specific.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrontendKind {
-    /// Native Phlo files discovered from the filesystem.
+    /// Native phlo files discovered from the filesystem.
     Native,
     /// Constructed directly in memory, e.g. by an importer or a test.
     InMemory,

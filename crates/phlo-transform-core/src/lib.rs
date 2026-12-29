@@ -1,4 +1,4 @@
-//! Phlo Transform compiler core.
+//! phlo-transform compiler core.
 //!
 //! Phase 0 provides workspace discovery, SQL parsing, deterministic relation
 //! resolution and dependency-graph construction. It contains no execution,

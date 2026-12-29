@@ -1,4 +1,4 @@
-//! Live Nessie + Trino/Iceberg Write-Audit-Publish end-to-end test.
+//! Live Nessie + Trino/Iceberg write-audit-publish end-to-end test.
 //!
 //! Starts a Nessie server and a Trino coordinator with dynamic catalogs on a
 //! shared Docker network, provisions a candidate branch and a branch-scoped

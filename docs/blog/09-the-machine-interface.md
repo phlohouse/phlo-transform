@@ -17,7 +17,7 @@ whatever the CLI happens to print today
 whatever exit codes callers guessed were meaningful
 ```
 
-Phlo Transform therefore exposes a machine-facing daemon built on the same compiler and engine libraries as the CLI.
+phlo-transform therefore exposes a machine-facing daemon built on the same compiler and engine libraries as the CLI.
 
 ## The first principle: one truth, multiple interfaces
 
@@ -63,7 +63,7 @@ The daemon reports what it actually has through `/v1/status`.
 
 That response includes:
 
-- Phlo Transform version;
+- phlo-transform version;
 - compiler semantics version;
 - workspace counts;
 - configured capabilities;
@@ -83,7 +83,7 @@ A read should return an answer.
 
 A mutation may run for minutes, be cancelled, retried or inspected later.
 
-So Phlo Transform separates them.
+So phlo-transform separates them.
 
 ### Read endpoints
 
@@ -135,7 +135,7 @@ retargeted compilation
 plan
 ```
 
-Read-only resolution does not create the branch or catalog, but it computes the physical targets a real run would use and fails if the configuration could never support them.
+Read-only resolution does not create the branch or catalogue, but it computes the physical targets a real run would use and fails if the configuration could never support them.
 
 That gives plan/run parity instead of an API-specific approximation.
 
@@ -206,7 +206,7 @@ This is particularly important for agents, which may retry actions automatically
 
 In-memory idempotency is only useful until the daemon restarts.
 
-Phlo Transform journals operation transitions to:
+phlo-transform journals operation transitions to:
 
 ```text
 .phlo/transform/operations.jsonl
@@ -344,7 +344,7 @@ A human can read the message.
 
 A machine can reason about the code without string matching.
 
-The same philosophy appears throughout Phlo Transform: human-readable explanations and machine-readable structure should come from the same underlying result.
+The same philosophy appears throughout phlo-transform: human-readable explanations and machine-readable structure should come from the same underlying result.
 
 ## The daemon serves immutable compiled snapshots
 
@@ -381,7 +381,7 @@ The compiler, planner, state store and promotion gates remain the source of trut
 
 That is the important inversion:
 
-> Phlo Transform is not made “agentic” by letting an LLM improvise transformation semantics. It becomes agent-friendly by exposing deterministic semantics through a structured interface.
+> phlo-transform is not made “agentic” by letting an LLM improvise transformation semantics. It becomes agent-friendly by exposing deterministic semantics through a structured interface.
 
 ## Where v0.1 deliberately stops
 
@@ -396,4 +396,4 @@ Those are boundaries, not hidden omissions.
 
 The final post puts the whole system together from a blank directory to an audited Nessie promotion, and shows how the compiler, state, runner, evidence store and machine interface fit into one lifecycle.
 
-*Next: [Putting Phlo Transform together](10-putting-it-all-together.md).*
+*Next: [Putting phlo-transform together](10-putting-it-all-together.md).*

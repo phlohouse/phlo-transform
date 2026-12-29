@@ -201,7 +201,7 @@ fn materialization<'de, D: serde::Deserializer<'de>>(
     }
 }
 
-/// The sections that a workspace can have. Phlo reads `[phlo_transform]`.
+/// The sections that a workspace can have. phlo reads `[phlo_transform]`.
 const SECTIONS: [&str; 7] = [
     INCLUDE,
     "transform",

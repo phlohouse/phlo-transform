@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-dbt"
-description = "dbt-to-Phlo migration frontend for Phlo Transform."
+description = "dbt-to-phlo migration frontend for phlo-transform."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

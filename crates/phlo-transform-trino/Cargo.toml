@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-trino"
-description = "Trino adapter for Phlo Transform."
+description = "Trino adapter for phlo-transform."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

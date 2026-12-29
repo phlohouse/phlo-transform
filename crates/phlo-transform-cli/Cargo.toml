@@ -1,6 +1,6 @@
 [package]
 name = "phlo-transform-cli"
-description = "Command line interface for Phlo Transform."
+description = "Command line interface for phlo-transform."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

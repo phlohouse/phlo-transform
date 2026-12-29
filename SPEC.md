@@ -1,19 +1,19 @@
-# Phlo Transform
+# phlo-transform
 
 **Status:** Implemented  
 **Language:** Rust  
 **Primary execution target:** Trino + Iceberg + Nessie  
 **Secondary targets:** DuckDB, PostgreSQL  
-**Primary host:** Phlo  
+**Primary host:** phlo  
 **CLI namespace:** `phlo-transform`
 
 ## 1. Executive summary
 
-Phlo Transform is a workspace-native SQL transformation compiler and execution engine.
+phlo-transform is a workspace-native SQL transformation compiler and execution engine.
 
 It provides the useful core capabilities associated with tools such as dbt while deliberately avoiding much of their configuration surface, runtime templating complexity, project isolation, adapter abstraction complexity, and legacy compatibility requirements.
 
-Phlo Transform is designed around five ideas:
+phlo-transform is designed around five ideas:
 
 1. **SQL should remain SQL.**
 2. **The compiler should infer what it can.**
@@ -31,7 +31,7 @@ select
 from assay.raw_results
 ```
 
-If `assay.raw_results` is another model in the workspace, Phlo Transform automatically creates the dependency.
+If `assay.raw_results` is another model in the workspace, phlo-transform automatically creates the dependency.
 
 No `ref()` is required. No model YAML is required. No source declaration is required. No explicit DAG is required. No schema declaration is required unless the user wants a contract stricter than the inferred schema.
 
@@ -52,13 +52,13 @@ The same compiler representation powers:
 - documentation;
 - auditability.
 
-Phlo Transform is therefore not intended to be dbt rewritten in Rust. It is intended to be **a Rust-native SQL build system for modern data workspaces**.
+phlo-transform is therefore not intended to be dbt rewritten in Rust. It is intended to be **a Rust-native SQL build system for modern data workspaces**.
 
 ---
 
 ## 2. Goals
 
-Phlo Transform must:
+phlo-transform must:
 
 - execute SQL transformation DAGs;
 - discover transforms across multiple folders;
@@ -75,11 +75,11 @@ Phlo Transform must:
 - detect changes before execution;
 - support plan/apply semantics;
 - integrate natively with Nessie branches;
-- support Write-Audit-Publish workflows;
+- support write-audit-publish workflows;
 - provide data and schema diffs;
 - expose model and column lineage;
 - expose machine-readable APIs for agents and UIs;
-- integrate transformation graphs into the wider Phlo graph;
+- integrate transformation graphs into the wider phlo graph;
 - be embeddable as a Rust library;
 - have predictable, deterministic behaviour;
 - produce reproducible execution artifacts.
@@ -150,7 +150,7 @@ A repository is one transformation workspace. Transforms may live anywhere withi
 
 ### 4.6 Explicit ambiguity
 
-Phlo Transform must never resolve ambiguous references silently. Ambiguous names are compilation errors.
+phlo-transform must never resolve ambiguous references silently. Ambiguous names are compilation errors.
 
 ### 4.7 State is fundamental
 
@@ -242,7 +242,7 @@ Higher-level graph containing domains, tasks, sources, transformations and outpu
 
 ## 6. Workspace layout
 
-Phlo Transform must support multiple transform roots natively.
+phlo-transform must support multiple transform roots natively.
 
 ```text
 phlo.toml
@@ -585,7 +585,7 @@ An abstraction should exist for dialect-specific syntax but remain significantly
 
 ## 22. Typed SQL representation
 
-Raw parser output should be converted into Phlo's own semantic representation:
+Raw parser output should be converted into phlo's own semantic representation:
 
 ```text
 Parsed SQL AST
@@ -883,7 +883,7 @@ assay.assay_results@b74a02e
 
 The engine distinguishes desired model version from currently materialised model version. Execution reconciles the two.
 
-Phlo Transform is therefore closer conceptually to a build system than a SQL script runner.
+phlo-transform is therefore closer conceptually to a build system than a SQL script runner.
 
 ## 37. State-aware execution
 
@@ -904,7 +904,7 @@ This makes source change detection substantially more precise than timestamp-onl
 
 Successful immutable model versions may be cached. Where a compatible desired model version already exists, it may be reused or promoted instead of recalculated.
 
-Cache reuse must account for environment and source-state compatibility. The model version hash is catalog-independent — the catalog is an environment binding, not model content — so logically identical content hashes identically in every environment and a version match across environments is possible at all. A version-hash match in another environment authorises reuse only when the record names the same content slot (`schema.table` — the catalogs may differ, which is exactly the Nessie branch-inheritance case), was produced by the same adapter, and carries a strong output identity (the adapter's post-write `output_identity` — e.g. the Iceberg snapshot id) that still matches what this environment's target relation reports — the hash says *what* should exist, not *where* it was written, *which engine* wrote it, or *that it is still there*. `output_identity` must prove physical contents: a schema fingerprint or row count describes shape, not bytes, so adapters that cannot prove identity (non-Iceberg relations, DuckDB) report none and never authorise reuse. Same-version records that fail any check produce a `cache_miss` build reason; a current-environment record produced by a different adapter or predating adapter tracking produces `adapter_change`, and one whose recorded output identity no longer matches the physical relation produces `output_drift`.
+Cache reuse must account for environment and source-state compatibility. The model version hash is catalog-independent — the catalogue is an environment binding, not model content — so logically identical content hashes identically in every environment and a version match across environments is possible at all. A version-hash match in another environment authorises reuse only when the record names the same content slot (`schema.table` — the catalogues may differ, which is exactly the Nessie branch-inheritance case), was produced by the same adapter, and carries a strong output identity (the adapter's post-write `output_identity` — e.g. the Iceberg snapshot id) that still matches what this environment's target relation reports — the hash says *what* should exist, not *where* it was written, *which engine* wrote it, or *that it is still there*. `output_identity` must prove physical contents: a schema fingerprint or row count describes shape, not bytes, so adapters that cannot prove identity (non-Iceberg relations, DuckDB) report none and never authorise reuse. Same-version records that fail any check produce a `cache_miss` build reason; a current-environment record produced by a different adapter or predating adapter tracking produces `adapter_change`, and one whose recorded output identity no longer matches the physical relation produces `output_drift`.
 
 A `cached` plan action carries the matched record's provenance — source environment, source target, output identity, producing run and materialisation timestamp — and execution re-verifies the live identity before adopting it: a target that no longer reports the recorded identity falls back to a full build. Adoption persists an environment-local materialisation record that claims the source run id and timestamp verbatim — reusing an output produces no new materialisation — and copies the source environment's time-window watermark, since identical content carries the same frontier. The distinction is:
 
@@ -1007,7 +1007,7 @@ needed).
 
 ## 44. Nessie-native environments
 
-For the primary Phlo environment, Nessie references should represent transformation environments directly.
+For the primary phlo environment, Nessie references should represent transformation environments directly.
 
 Examples:
 
@@ -1028,11 +1028,11 @@ A Git branch may map automatically or explicitly to a Nessie reference. Explicit
 phlo-transform --ref feature/new-assay plan
 ```
 
-References are managed explicitly — `ref list`, `ref show`, `ref create --from <base>` and `ref delete` — and no command creates or deletes a branch as a side effect, except explicit candidate provisioning on `apply`/`run --ref` and `--cleanup` on `promote`. `plan`/`test --ref` resolve the same environment read-only — they compute the physical catalog and compile against it without creating anything. `ref delete main` is refused: `main` is the default base, not a scratch branch. Provisioning is recorded per candidate as an immutable `environment` evidence record in the state store — the portable authority promotion audits — and exported to `environment_<sanitised ref>_<hash>.json` (plus the single-slot `environment.json`); the evidence is deleted with the branch. Each record carries `created_from` — the reference and commit the candidate was provably created from, recorded at `ref create` or first provisioning and preserved across re-provisioning — and the physical `catalog` plus a `catalog_status` (`created` / `unverified` / `unmanaged`). A pre-existing branch Phlo did not create has unrecorded provenance; promotion refuses it rather than redefine its base as the current target head.
+References are managed explicitly — `ref list`, `ref show`, `ref create --from <base>` and `ref delete` — and no command creates or deletes a branch as a side effect, except explicit candidate provisioning on `apply`/`run --ref` and `--cleanup` on `promote`. `plan`/`test --ref` resolve the same environment read-only — they compute the physical catalogue and compile against it without creating anything. `ref delete main` is refused: `main` is the default base, not a scratch branch. Provisioning is recorded per candidate as an immutable `environment` evidence record in the state store — the portable authority promotion audits — and exported to `environment_<sanitised ref>_<hash>.json` (plus the single-slot `environment.json`); the evidence is deleted with the branch. Each record carries `created_from` — the reference and commit the candidate was provably created from, recorded at `ref create` or first provisioning and preserved across re-provisioning — and the physical `catalog` plus a `catalog_status` (`created` / `unverified` / `unmanaged`). A pre-existing branch phlo did not create has unrecorded provenance; promotion refuses it rather than redefine its base as the current target head.
 
-Candidate catalogs are named `phlo_<sanitised-ref>_<hash>` — the readable ref plus 8 hex of its SHA-256 — so punctuation-equivalent refs (`ci/pr-1`, `ci_pr_1`) can never collide on one physical catalog. Because a catalog's bound Nessie ref cannot be read back over SQL and the generated name is a public convention anyone can mint, an existing catalog is never adopted on name alone: `unverified` catalogs are accepted only when recorded environment evidence binds that catalog to this ref (a record that vetted the catalog — recorded together with the `catalog_owned_by_phlo` ownership flag, so a pre-flag `unverified` record that may have been adopted on the name alone is not evidence — or an explicit `ref create --catalog` pin), and a catalog another candidate's evidence claims is refused outright. A rejected catalog rolls back a just-created candidate branch so a failed provisioning attempt leaves nothing behind.
+Candidate catalogues are named `phlo_<sanitised-ref>_<hash>` — the readable ref plus 8 hex of its SHA-256 — so punctuation-equivalent refs (`ci/pr-1`, `ci_pr_1`) can never collide on one physical catalogue. Because a catalogue's bound Nessie ref cannot be read back over SQL and the generated name is a public convention anyone can mint, an existing catalogue is never adopted on name alone: `unverified` catalogues are accepted only when recorded environment evidence binds that catalogue to this ref (a record that vetted the catalogue — recorded together with the `catalog_owned_by_phlo` ownership flag, so a pre-flag `unverified` record that may have been adopted on the name alone is not evidence — or an explicit `ref create --catalog` pin), and a catalogue another candidate's evidence claims is refused outright. A rejected catalogue rolls back a just-created candidate branch so a failed provisioning attempt leaves nothing behind.
 
-## 46. Write-Audit-Publish
+## 46. Write-audit-publish
 
 Production-oriented execution follows:
 
@@ -1147,7 +1147,7 @@ phlo-transform diff assay.results
 phlo-transform diff --from feature/new-assay --to main
 ```
 
-With no model argument, `diff` compares two Nessie references: every dataset known to the workspace or recorded in state is classified `added`/`removed`/`changed`/`unchanged`/`absent`, schema and nullability changes are listed per model, row counts come from the catalogs, and `--full` runs keyed value diffs on changed models. `main`'s records include the default (unlabeled) environment, so state from a run with no `--ref` still counts. When Nessie is configured the report records both refs' resolved commit hashes, binding the evidence to exact branch heads. The report is persisted as branch-diff evidence in the state store (exported to `branch_diff.json`) — the audit promotion consumes.
+With no model argument, `diff` compares two Nessie references: every dataset known to the workspace or recorded in state is classified `added`/`removed`/`changed`/`unchanged`/`absent`, schema and nullability changes are listed per model, row counts come from the catalogues, and `--full` runs keyed value diffs on changed models. `main`'s records include the default (unlabeled) environment, so state from a run with no `--ref` still counts. When Nessie is configured the report records both refs' resolved commit hashes, binding the evidence to exact branch heads. The report is persisted as branch-diff evidence in the state store (exported to `branch_diff.json`) — the audit promotion consumes.
 
 Example:
 
@@ -1786,7 +1786,7 @@ model identities, and paths outside the workspace.
 
 ## 83. Agent interface
 
-Phlo Transform must be explicitly designed for machine interaction.
+phlo-transform must be explicitly designed for machine interaction.
 
 Examples:
 
@@ -1831,9 +1831,9 @@ It serves a versioned local HTTP API (see `docs/daemon.md`) with two planes:
 - **Reads** (`GET /v1/...`): check, models, inspect, lineage (document, model, column), impact (model, column, selection), graph, plan, branch/lineage diffs, and state inspection (runs, run detail, run failures, materialisations, promotions) — the same report DTOs as `--json` output.
 - **Operations** (`POST /v1/operations`): `run`, `resume`, `retry_failed`, `test`, `promote`, `reload` with a stable `queued → running → succeeded|failed|cancelled` lifecycle, live progress read back from the state store, cooperative cancellation via `CancelHandle`, request-bound idempotent replay (`idempotency_key` / `Idempotency-Key` header; keys are global to the endpoint — the same key under different params or a different kind is `API016`), and a single-mutating-operation gate (`API008`). The idempotency reservation is journaled to `.phlo/transform/operations.jsonl` before the operation is acknowledged, so a restart can never execute a keyed submission twice; an operation in flight at shutdown is restored as `failed` (`interrupted`).
 
-Environment-targeted operations run the same provisioning the CLI applies for `--ref`: with a catalog-facing Nessie URI configured, `run`/`resume`/`retry_failed` ensure the candidate branch and its branch-scoped catalog, recompile the workspace retargeted at it, and bind a passed run to the environment's post-run Nessie head — `main` is never written. When Nessie is configured but branch isolation cannot be provisioned (no catalog-facing URI or adapter), a non-base environment run fails with `API007` rather than recording falsely-labelled evidence; without any Nessie client the environment is an honest state label. A continuation targets the stored run's environment, not a requested one.
+Environment-targeted operations run the same provisioning the CLI applies for `--ref`: with a catalog-facing Nessie URI configured, `run`/`resume`/`retry_failed` ensure the candidate branch and its branch-scoped catalogue, recompile the workspace retargeted at it, and bind a passed run to the environment's post-run Nessie head — `main` is never written. When Nessie is configured but branch isolation cannot be provisioned (no catalog-facing URI or adapter), a non-base environment run fails with `API007` rather than recording falsely-labelled evidence; without any Nessie client the environment is an honest state label. A continuation targets the stored run's environment, not a requested one.
 
-Operations and reads share one environment resolution path (`EnvironmentContext::resolve`). Mutating work resolves in `Ensure` mode — provision, then compile retargeted. `GET /v1/plan?environment=&base=` resolves in `ReadOnly` mode — the same physical catalog (override → recorded binding → generated `phlo_<ref>_<hash>` name) and a retargeted compile, but no branch created and no evidence written. The plan it previews names exactly the targets a run against that environment executes — including failure: when resolution lands on the generated catalog and the adapter cannot provision catalogs, `ReadOnly` fails `API007` just as `Ensure` would, rather than preview a target no run reaches. An explicit or recorded catalog pin remains the escape hatch.
+Operations and reads share one environment resolution path (`EnvironmentContext::resolve`). Mutating work resolves in `Ensure` mode — provision, then compile retargeted. `GET /v1/plan?environment=&base=` resolves in `ReadOnly` mode — the same physical catalogue (override → recorded binding → generated `phlo_<ref>_<hash>` name) and a retargeted compile, but no branch created and no evidence written. The plan it previews names exactly the targets a run against that environment executes — including failure: when resolution lands on the generated catalogue and the adapter cannot provision catalogues, `ReadOnly` fails `API007` just as `Ensure` would, rather than preview a target no run reaches. An explicit or recorded catalogue pin remains the escape hatch.
 
 Promotion through the API uses the same audited evidence path as the CLI (`phlo_transform_engine::audit`): the gate reads the state store's evidence records — the branch-diff evidence (bound to both refs' resolved heads), the recorded provisioning environment (`created_from` provenance), the lineage-diff evidence's provenance (including the candidate's lineage fingerprint) — plus live contract diffs against the target's recorded contracts and the Nessie merge check; the `*.json` artifacts are exports of the same records. CLI and API cannot drift apart on what counts as evidence. An unbound run cannot promote a commit-bound candidate.
 
@@ -1841,7 +1841,7 @@ Errors are `{"error": {"code", "message"}}` with stable `API0xx` codes. `daemon 
 
 ## 86. Daemon consumers
 
-Potential consumers include CLI, Phlo UI, editor extensions, orchestrator, AI agents, CI tooling and developer tools.
+Potential consumers include CLI, phlo UI, editor extensions, orchestrator, AI agents, CI tooling and developer tools.
 
 Communication may use local HTTP, Unix sockets, JSON-RPC or gRPC. Initial implementation should favour the simplest stable interface.
 
@@ -1933,7 +1933,7 @@ Human logs and structured logs should be produced from the same event stream.
 
 Run artifacts should provide enough information to reproduce and explain an execution, including code/model version, compiler version, effective configuration, dependency versions, source versions, plan, executed SQL hash, execution result, tests, environment and promotion result.
 
-This positions Phlo Transform well for controlled scientific and regulated environments without making the core engine specific to one regulatory regime.
+This positions phlo-transform well for controlled scientific and regulated environments without making the core engine specific to one regulatory regime.
 
 ## 93. Determinism
 
@@ -2043,7 +2043,7 @@ Descriptions may optionally be supplied through comments or config. No separate 
 
 ## 101. UI integration
 
-Phlo UI can consume compiler artifacts or APIs to render workspace graphs, model details and plan review.
+phlo UI can consume compiler artifacts or APIs to render workspace graphs, model details and plan review.
 
 Model detail should include SQL, schema, lineage, history, tests, state and diffs.
 
@@ -2152,7 +2152,7 @@ Requirements:
 - source states;
 - execution metadata.
 
-Phlo deployments may later use PostgreSQL. The storage interface should be abstracted.
+phlo deployments may later use PostgreSQL. The storage interface should be abstracted.
 
 ## 107. State versus artifacts
 
@@ -2186,7 +2186,7 @@ CI artifacts should contain the complete plan and results.
 
 ## 109. Pull-request reporting
 
-Phlo could generate:
+phlo could generate:
 
 ```text
 Transform changes
@@ -2240,7 +2240,7 @@ Sensitive credential values must never be embedded in model artifacts or logs.
 
 ## 114. Public API
 
-Phlo Transform should exist as:
+phlo-transform should exist as:
 
 1. Rust library;
 2. CLI;
@@ -2260,7 +2260,7 @@ let plan = compilation.plan(target).await?;
 let result = plan.apply().await?;
 ```
 
-The Phlo orchestrator should use this API directly rather than shelling out where practical.
+The phlo orchestrator should use this API directly rather than shelling out where practical.
 
 ## 116. Extension philosophy
 
@@ -2379,7 +2379,7 @@ should atomically publish approved state where supported.
 
 ## 120. Explicit simplifications versus dbt
 
-| dbt-style concept | Phlo Transform |
+| dbt-style concept | phlo-transform |
 |---|---|
 | project-per-model-tree | workspace with many roots |
 | mandatory `ref()` dependency model | SQL relation resolution |
@@ -2398,7 +2398,7 @@ should atomically publish approved state where supported.
 
 ## 121. Key differentiators
 
-Phlo Transform succeeds by being better specifically at:
+phlo-transform succeeds by being better specifically at:
 
 - **workspace-native transformations** — `domains/X/transform` works naturally;
 - **SQL-native dependencies** — no `ref()` required in ordinary cases;
@@ -2461,4 +2461,4 @@ If yes, configure it once.
 
 Only after both answers are no should a more complex abstraction be introduced.
 
-That principle should keep Phlo Transform substantially smaller than dbt while allowing it to become more capable in the areas that matter to Phlo.
+That principle should keep phlo-transform substantially smaller than dbt while allowing it to become more capable in the areas that matter to phlo.

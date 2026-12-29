@@ -1,7 +1,7 @@
 # Domains
 
-Transform DAGs merge into the wider Phlo graph; scheduling stays in
-Phlo Transform.
+Transform DAGs merge into the wider phlo graph; scheduling stays in
+phlo-transform.
 
 ## Ownership
 
@@ -40,7 +40,7 @@ cross_domain = "allow" | "warn" | "error"
 
 ## Consumer registration
 
-`ConsumerRegistry` lets the Phlo host register non-transform consumers (API
+`ConsumerRegistry` lets the phlo host register non-transform consumers (API
 outputs, data products). `Compilation::impact_report_with(target, registry)`
 includes them; `impact_report` uses an empty registry. `impact` output has a
 `consumers` field.
@@ -49,7 +49,7 @@ includes them; `impact_report` uses an empty registry. `impact` output has a
 
 Tests and generated assertion tests appear as `quality_gate` nodes, so a
 domain can gate a downstream task on transform quality status. WAP promotion
-remains Phlo Transform's `promote` operation.
+remains phlo-transform's `promote` operation.
 
 ## Run correlation
 
@@ -58,7 +58,7 @@ recorded on runs. A dedicated field is not yet added.
 
 ## Limitations
 
-- `domain.toml` parsing and task-level graph nodes belong to the Phlo host;
+- `domain.toml` parsing and task-level graph nodes belong to the phlo host;
   this engine exposes transform-side metadata only.
 - Partial transform-group success policy is conservative (all selected models
   must succeed).
