@@ -40,7 +40,10 @@ jobs:
 
       # libduckdb-sys compiles a multi-GB static library; the default
       # runner disk is too small without reclaiming preinstalled tooling.
+      # Nothing needs the space until DuckDB compiles, so this runs beside the steps below.
       - name: Free disk space
+        id: disk
+        background: true
         run: |
           sudo rm -rf \
             /usr/share/dotnet \
@@ -50,8 +53,15 @@ jobs:
             /usr/local/share/powershell \
             /usr/local/julia* \
             /usr/local/lib/node_modules
-          sudo docker image prune --all --force
           df -h /
+
+      # The database tests start these. Pulling them takes a minute, which passes here.
+      - name: Pull the database images
+        id: images
+        background: true
+        run: |
+          printf '%s\n' trinodb/trino:latest ghcr.io/projectnessie/nessie:latest clickhouse/clickhouse-server:25.8 |
+            xargs -P 3 -n 1 docker pull --quiet
 
       # Install the toolchain pinned in .mise.toml (with rustfmt and clippy).
       - uses: jdx/mise-action@v2
@@ -60,6 +70,9 @@ jobs:
       # pull requests push out the one of main, and the next run compiles DuckDB again.
       - uses: Swatinem/rust-cache@v2
         with:
+          # The key covers the lock file and the compiler, not how this workflow builds. After
+          # a change to that, count up: an entry with the same key is never written again.
+          prefix-key: v1-rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
@@ -68,37 +81,56 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Wait for the disk space
+        wait: disk
+
       - name: Tests
         run: cargo test --workspace
 
-      # Docker is available on GitHub-hosted Ubuntu runners.
+      - name: Wait for the database images
+        wait: images
+
+      # Each of these starts its own containers and mostly waits for them, so they run side
+      # by side. `--workspace` keeps the features that the step above built with; without it
+      # Cargo builds DuckDB again for the daemon. Docker is on GitHub's Ubuntu runners.
       - name: Trino integration tests
-        run: cargo test -p phlo-transform-trino --test trino_e2e -- --ignored
+        id: trino
+        background: true
+        run: cargo test --workspace --test trino_e2e -- --ignored
 
       - name: Nessie WAP integration tests
-        run: cargo test -p phlo-transform-trino --test nessie_wap_e2e -- --ignored
+        id: nessie_wap
+        background: true
+        run: cargo test --workspace --test nessie_wap_e2e -- --ignored
 
-      - name: Daemon environment-isolation integration test
-        run: cargo test -p phlo-transform-daemon --test nessie_e2e -- --ignored
-
-      - name: Incremental MERGE integration tests
-        run: cargo test -p phlo-transform-trino --test trino_incremental_e2e -- --ignored
-
-      - name: ClickHouse integration test
-        run: cargo test -p phlo-transform-clickhouse --test clickhouse_e2e -- --ignored
+      - name: Daemon environment-isolation and incremental MERGE integration tests
+        id: daemon
+        background: true
+        run: |
+          cargo test --workspace --test nessie_e2e -- --ignored
+          cargo test --workspace --test trino_incremental_e2e -- --ignored
 
       # fakesnow emulates the Snowflake SQL API on DuckDB, so the adapter's
       # wire protocol, merges, partitions and metadata reads run without an
       # account.
-      - name: Snowflake integration test (fakesnow)
+      - name: ClickHouse and Snowflake (fakesnow) integration tests
+        id: warehouses
+        background: true
         run: |
-          pipx install 'fakesnow[server]==0.14.1'
+          pipx install 'fakesnow[server]==0.14.1' &
+          cargo test --workspace --test clickhouse_e2e -- --ignored
+          wait $!
           fakesnow -s --port 8999 > /tmp/fakesnow.log 2>&1 &
           for _ in $(seq 60); do
             curl -s -o /dev/null http://127.0.0.1:8999/ && break
             sleep 1
           done
-          cargo test -p phlo-transform-snowflake --test snowflake_e2e -- --ignored
+          cargo test --workspace --test snowflake_e2e -- --ignored
 
       - name: CLI golden-path integration test
-        run: cargo test -p phlo-transform-cli --test golden_path -- --ignored
+        id: golden_path
+        background: true
+        run: cargo test --workspace --test golden_path -- --ignored
+
+      - name: Wait for the integration tests
+        wait: [trino, nessie_wap, daemon, warehouses, golden_path]
