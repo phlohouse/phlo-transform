@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use assert_cmd::Command;
 use tempfile::TempDir;
-use testcontainers::core::{IntoContainerPort, WaitFor};
+use testcontainers::core::{Healthcheck, IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{GenericImage, ImageExt};
 
@@ -153,6 +153,12 @@ async fn golden_path() {
     let trino = GenericImage::new("trinodb/trino", "latest")
         .with_wait_for(WaitFor::healthcheck())
         .with_exposed_port(8080.tcp())
+        // The image's own check gives up after 40 seconds, and looks only every 10.
+        .with_health_check(
+            Healthcheck::cmd_shell("/usr/lib/trino/bin/health-check")
+                .with_interval(Duration::from_secs(2))
+                .with_retries(150),
+        )
         .with_container_name(format!("phlo-golden-trino-{suffix}"))
         .with_network(&network)
         .with_copy_to(
