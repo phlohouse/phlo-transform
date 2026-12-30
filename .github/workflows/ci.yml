@@ -56,7 +56,11 @@ jobs:
       # Install the toolchain pinned in .mise.toml (with rustfmt and clippy).
       - uses: jdx/mise-action@v2
 
+      # Only main writes the cache. GitHub keeps 10 GB for the repository, so copies from
+      # pull requests push out the one of main, and the next run compiles DuckDB again.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         run: cargo fmt --all -- --check

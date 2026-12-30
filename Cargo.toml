@@ -70,3 +70,9 @@ walkdir = "2"
 
 [profile.release]
 lto = "thin"
+
+# Cargo leaves debug information out of a build script unless the program uses the same
+# crate, so `cargo clippy` and `cargo test` would each compile DuckDB. Said outright, it is
+# the same for both, and DuckDB is compiled once.
+[profile.dev.build-override]
+debug = false
