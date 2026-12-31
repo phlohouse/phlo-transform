@@ -21,7 +21,7 @@ jobs:
       # Shared-state backend: the Postgres `StateStore` integration test
       # runs against this service via PHLO_TEST_POSTGRES_URL.
       postgres:
-        image: postgres:16
+        image: postgres:19
         env:
           POSTGRES_USER: phlo
           POSTGRES_PASSWORD: phlo
@@ -64,7 +64,7 @@ jobs:
             xargs -P 3 -n 1 docker pull --quiet
 
       # Install the toolchain pinned in .mise.toml (with rustfmt and clippy).
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v5
 
       # Only main writes the cache. GitHub keeps 10 GB for the repository, so copies from
       # pull requests push out the one of main, and the next run compiles DuckDB again.
