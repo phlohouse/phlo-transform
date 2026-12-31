@@ -2066,7 +2066,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
 
@@ -2700,7 +2700,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml",
- "walkdir",
+ "walkdir 3.1.1",
 ]
 
 [[package]]
@@ -2721,7 +2721,7 @@ dependencies = [
  "testcontainers",
  "tokio",
  "uuid",
- "walkdir",
+ "walkdir 3.1.1",
 ]
 
 [[package]]
@@ -2737,7 +2737,7 @@ dependencies = [
  "sha2 0.11.0",
  "tempfile",
  "thiserror",
- "walkdir",
+ "walkdir 3.1.1",
 ]
 
 [[package]]
@@ -4556,6 +4556,18 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
